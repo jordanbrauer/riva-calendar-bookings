@@ -60,6 +60,11 @@ SFCs with `@vue/test-utils` and stub `fetch`.
   suppressing warnings.
 - File-scoped namespaces; namespaces mirror folder paths (`Riva.Api.Controllers`).
 - Vue: TypeScript everywhere, `<script setup lang="ts">`, no `any` without a comment explaining why.
+- **Styling: Tailwind CSS v4 utility classes only.** Imported once in `web/src/style.css`
+  (`@import "tailwindcss";`) and compiled by the `@tailwindcss/vite` plugin. Please do not add `<style>`
+  blocks, extra stylesheets, or custom design tokens; if a value is missing, extend the theme in the entry
+  stylesheet with `@theme` rather than inventing a parallel system. Write complete class names — Tailwind
+  only generates utilities it can find as literal strings in the source.
 
 ## Adding dependencies
 

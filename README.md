@@ -1,7 +1,7 @@
 # Riva
 
-ASP.NET Core + Vue starter: a `net10.0` MVC/API project that serves a Vue 3 (TypeScript, Vite) single-page
-app from `wwwroot`, with EF Core + SQLite wired up and integration/frontend test projects in place.
+ASP.NET Core + Vue starter: a `net10.0` MVC/API project that serves a Vue 3 (TypeScript, Vite, Tailwind CSS)
+single-page app from `wwwroot`, with EF Core + SQLite wired up and integration/frontend test projects in place.
 
 Razor renders the page shell only (`Views/Home/Index.cshtml` is just the `#app` mount point); everything in
 the browser comes from the `/api` endpoints.
@@ -62,6 +62,9 @@ src/Riva.Api/                 ASP.NET Core app
 tests/Riva.Api.Tests/         Integration tests against the app via WebApplicationFactory
 web/                          Vue 3 + TypeScript source; `npm run build` writes to src/Riva.Api/wwwroot
 ```
+
+Styling is Tailwind CSS v4, imported once from `web/src/style.css` and compiled by the `@tailwindcss/vite`
+plugin, so components are styled with utility classes rather than bespoke stylesheets.
 
 `/api/health` exists only to prove the API + frontend wiring end to end. Vite builds with fixed filenames
 (`assets/index.js`, `assets/index.css`) so `_Layout.cshtml` can reference them without a manifest;

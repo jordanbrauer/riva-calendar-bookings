@@ -60,6 +60,10 @@ web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
 - Integration tests hit the real pipeline over HTTP via `factory.CreateClient()`.
 - Frontend: `<script setup lang="ts">` SFCs, all HTTP through `web/src/api.ts` (`VITE_API_BASE` is empty in
   production so same-origin works). Tests use Vitest + `@vue/test-utils` with `vi.stubGlobal('fetch', …)`.
+- **Styling is Tailwind CSS v4** (`@tailwindcss/vite`), imported once via `web/src/style.css`
+  (`@import "tailwindcss";`). Compose utility classes in the SFC templates. Do not add bespoke CSS files,
+  `<style>` blocks, or a hand-rolled design system; there is no `tailwind.config.js` because v4 is
+  CSS-first (extend with `@theme` in the entry stylesheet if a token is genuinely missing).
 - Namespaces mirror folder paths (`Riva.Api.Controllers`). File-scoped namespaces, one type per file.
 
 ## Traps
@@ -72,6 +76,8 @@ web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
   throw at startup. `rm -rf src/Riva.Api/obj` fixes it.
 - Vite builds with fixed filenames (`assets/index.js`, `assets/index.css`); `_Layout.cshtml` references them
   directly. If you change entry names, update the layout.
+- Tailwind only emits the utilities it finds in the sources, so a class that exists in a string at runtime
+  (built via concatenation) will not be generated. Write full class names in templates.
 - Do not run `git commit` unless explicitly asked.
 
 ## Adding things
