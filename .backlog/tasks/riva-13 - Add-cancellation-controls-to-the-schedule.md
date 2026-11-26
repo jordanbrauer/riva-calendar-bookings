@@ -1,0 +1,30 @@
+---
+id: RIVA-13
+title: Add cancellation controls to the schedule
+status: To Do
+assignee: []
+created_date: '2026-11-26T23:44:00Z'
+updated_date: '2026-11-26T23:51:00Z'
+labels:
+  - frontend
+milestone: m-2
+dependencies:
+  - RIVA-11
+  - RIVA-18
+ordinal: 13000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Cancelling is the only destructive action, so its failure paths matter as much as its success path: a stale row or a silent failure would leave users believing a slot is free when it is not.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each booking MUST offer a cancel control that targets only that booking.
+- [ ] #2 A successful cancel MUST refresh the schedule and the booking MUST no longer be displayed.
+- [ ] #3 A failed cancel MUST show a readable message and MUST refresh the schedule instead of leaving stale rows.
+- [ ] #4 Repeated clicks on one cancel control MUST NOT issue duplicate requests.
+- [ ] #5 After a cancel, the released slot MUST be bookable through the form without reloading the page.
+<!-- AC:END -->
