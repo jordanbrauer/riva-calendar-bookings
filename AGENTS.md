@@ -64,6 +64,10 @@ web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
   (`@import "tailwindcss";`). Compose utility classes in the SFC templates. Do not add bespoke CSS files,
   `<style>` blocks, or a hand-rolled design system; there is no `tailwind.config.js` because v4 is
   CSS-first (extend with `@theme` in the entry stylesheet if a token is genuinely missing).
+- **Icons are Heroicons**, imported per glyph from a specific size and style path
+  (`import { CheckCircleIcon } from '@heroicons/vue/24/outline'`). Never import a whole set or barrel.
+  Size and colour them with utilities (`size-5`, `text-slate-500`); they inherit `currentColor`. Decorative
+  icons take `aria-hidden="true"`; icon-only controls need an `sr-only` label or `aria-label`.
 - Namespaces mirror folder paths (`Riva.Api.Controllers`). File-scoped namespaces, one type per file.
 
 ## Traps

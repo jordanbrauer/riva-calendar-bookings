@@ -65,6 +65,9 @@ SFCs with `@vue/test-utils` and stub `fetch`.
   blocks, extra stylesheets, or custom design tokens; if a value is missing, extend the theme in the entry
   stylesheet with `@theme` rather than inventing a parallel system. Write complete class names — Tailwind
   only generates utilities it can find as literal strings in the source.
+- **Icons: Heroicons, imported individually** (e.g. `import { PlusIcon } from '@heroicons/vue/24/outline'`),
+  sized and coloured with utilities such as `size-5` and `text-slate-500`. Don't import whole sets, and mark
+  decorative icons `aria-hidden="true"` while giving icon-only buttons an `sr-only` label.
 
 ## Adding dependencies
 

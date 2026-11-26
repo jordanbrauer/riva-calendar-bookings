@@ -4,13 +4,14 @@ title: Render rooms and their bookings for a selected UTC day
 status: To Do
 assignee: []
 created_date: '2026-11-26T23:44:00Z'
-updated_date: '2026-11-26T23:51:00Z'
+updated_date: '2026-11-26T23:58:00Z'
 labels:
   - frontend
 milestone: m-2
 dependencies:
   - RIVA-10
   - RIVA-18
+  - RIVA-19
 ordinal: 11000
 ---
 

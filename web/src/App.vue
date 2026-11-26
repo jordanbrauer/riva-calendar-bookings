@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { onMounted, ref } from 'vue'
 import { getHealth } from './api'
 
@@ -18,9 +19,15 @@ onMounted(async () => {
     <h1 class="text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
       ASP.NET Core + Vue
     </h1>
-    <p class="text-base text-slate-600 dark:text-slate-400">
+    <p class="flex items-center gap-2 text-base text-slate-600 dark:text-slate-400">
+      <component
+        :is="status === 'ok' ? CheckCircleIcon : ExclamationTriangleIcon"
+        aria-hidden="true"
+        class="size-5"
+        :class="status === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'"
+      />
       API status:
-      <strong data-testid="api-status" class="font-semibold text-emerald-600 dark:text-emerald-400">
+      <strong data-testid="api-status" class="font-semibold text-slate-900 dark:text-slate-100">
         {{ status }}
       </strong>
     </p>
