@@ -3,6 +3,12 @@
 Instructions for coding agents working in this repo. Keep changes consistent with what is here; this file
 describes the stack, the loop, and the traps.
 
+## Task workflow
+
+Work tickets through the `ship-backlog-task` skill (`.agents/skills/ship-backlog-task/SKILL.md`): pick an
+eligible ticket, research and plan it, implement, verify, have a fresh subagent review the diff, then land
+it as a single commit. One ticket per commit; never bundle two.
+
 ## What this repo is
 
 ASP.NET Core (`net10.0`) app that serves a Vue 3 + TypeScript SPA. Razor renders only the page shell
