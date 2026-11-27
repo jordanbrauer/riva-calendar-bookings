@@ -8,9 +8,9 @@ using Xunit;
 namespace Riva.Api.Tests.Data;
 
 /// <summary>
-/// Exercises the EF Core model against a real SQLite engine. Schema creation uses
-/// <c>EnsureCreated</c> because migrations arrive in RIVA-3; the assertions are about the model and the
-/// constraints it produces, which is what every later ticket builds on.
+/// Exercises the EF Core model against a real SQLite engine. Schema creation uses <c>EnsureCreated</c> from
+/// the same model the <c>InitialCreate</c> migration was scaffolded from, so the assertions stay about the
+/// model and the constraints it produces; RIVA-4 replaces this with the migrated temp-file fixture.
 /// </summary>
 public sealed class BookingDbContextTests : IDisposable
 {
@@ -27,6 +27,9 @@ public sealed class BookingDbContextTests : IDisposable
 
         using var context = CreateContext();
         context.Database.EnsureCreated();
+
+        // HasData seeds the three production rooms; these tests own their rows, so start from empty.
+        context.Rooms.ExecuteDelete();
     }
 
     public void Dispose()

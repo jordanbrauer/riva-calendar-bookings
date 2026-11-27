@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -13,7 +12,7 @@ public sealed class DatabaseConfigurationTests
     [Fact]
     public async Task Default_configuration_comes_from_appsettings_and_points_at_the_gitignored_file()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new TestApplicationFactory();
         using var scope = factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
         var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
@@ -34,7 +33,7 @@ public sealed class DatabaseConfigurationTests
     {
         const string overrideConnectionString = "Data Source=/tmp/riva-override.db";
 
-        await using var factory = new WebApplicationFactory<Program>()
+        await using var factory = new TestApplicationFactory()
             .WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -84,5 +83,28 @@ public sealed class DatabaseConfigurationTests
             .Build();
 
         Assert.Equal(configured, DatabaseConfiguration.ResolveConnectionString(configuration));
+    }
+
+    [Fact]
+    public void Startup_migrations_are_enabled_when_configuration_says_nothing()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+
+        Assert.True(DatabaseConfiguration.ApplyMigrationsOnStartup(configuration));
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void Startup_migrations_follow_configuration(string configured, bool expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [DatabaseConfiguration.ApplyMigrationsOnStartupKey] = configured,
+            })
+            .Build();
+
+        Assert.Equal(expected, DatabaseConfiguration.ApplyMigrationsOnStartup(configuration));
     }
 }

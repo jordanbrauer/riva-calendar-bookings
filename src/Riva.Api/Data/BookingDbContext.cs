@@ -32,6 +32,16 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
             room.HasKey(entity => entity.Id);
             room.Property(entity => entity.Name).IsRequired();
             room.HasIndex(entity => entity.Name).IsUnique();
+
+            // The sample data of the assessment: the three bookable rooms. Seeded through HasData so
+            // the rows live in the InitialCreate migration itself — migrations insert them once, so a
+            // restart or a repeated migration never duplicates them. Identities are explicit (1-3) so
+            // they are stable across databases and can be cited by documentation and tests. No booking
+            // is seeded: only the rooms are sample data.
+            room.HasData(
+                new Room { Id = 1, Name = "Room A" },
+                new Room { Id = 2, Name = "Room B" },
+                new Room { Id = 3, Name = "Room C" });
         });
 
         modelBuilder.Entity<Booking>(booking =>

@@ -41,6 +41,35 @@ cd web && npm run dev                      # Vite on http://localhost:5173, prox
 Open `http://localhost:5173/` in dev (Vite serves `web/index.html`); open `http://localhost:5080/` to run the
 built assets through Razor.
 
+## Database
+
+SQLite is the only store, and the database file does not need to exist beforehand: the app applies pending
+EF Core migrations while starting, so the first `dotnet run` creates `src/Riva.Api/riva.db` (matched by
+`.gitignore`'s `*.db`) with the full schema. `InitialCreate` is the schema source of truth, including the
+CHECK constraints and the partial unique index that keep the booking invariants in the database rather than
+trusting controller code.
+
+Sample data is seeded through EF Core's `HasData`, which means the rows ship inside the migration itself:
+three rooms only, with stable identities.
+
+| Identity | Room |
+| --- | --- |
+| 1 | Room A |
+| 2 | Room B |
+| 3 | Room C |
+
+No demo bookings are seeded. Because the rooms are migration data rather than a startup side effect,
+restarting the app or re-running migrations never duplicates them.
+
+Applying migrations at startup is a deliberate tradeoff for this single-instance assessment: it is the
+simplest way to guarantee the schema and sample data exist with no manual steps, but it assumes one
+application instance. EF Core does acquire a migration lock, yet a second instance starting at the same
+moment (or a rolling deploy) can still fail at boot rather than wait, and a failed migration takes the app
+down. A multi-instance deployment would run migrations as a separate step (`dotnet ef database update`, or
+a migration bundle) or serialise them explicitly. Setting `Database:ApplyMigrationsOnStartup` to `false` in
+`appsettings.json` skips the startup step — the test suite's default host does exactly that, so `dotnet test`
+never touches the development database.
+
 ## Test
 
 ```bash
