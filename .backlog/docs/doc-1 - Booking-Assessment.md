@@ -1,3 +1,10 @@
+---
+id: doc-1
+title: Booking Assessment
+type: specification
+created_date: '2026-11-27T16:25:00Z'
+updated_date: '2026-11-27T16:25:00Z'
+---
 # Senior Full Stack Developer
 
 Take-home assessment: Prevent Double Bookings
