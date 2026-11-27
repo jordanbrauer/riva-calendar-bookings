@@ -16,6 +16,16 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
+  <!--
+    The day-window rule is internal because it is plumbing, not part of the HTTP contract, but the tests
+    assert it directly: the last representable day's upper bound can only be caught as host-zone dependent
+    by checking the instant's kind, which an HTTP round trip on a UTC host cannot observe (see
+    BookingsController.UtcDayWindow and RIVA-24).
+  -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Riva.Api.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />

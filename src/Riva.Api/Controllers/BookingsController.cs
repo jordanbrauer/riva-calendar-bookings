@@ -92,11 +92,7 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
             return ValidationProblem(ModelState);
         }
 
-        var dayStart = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-
-        // The last representable day has no next midnight; it needs no upper bound because no stored
-        // start can be later than it.
-        var dayEnd = day == DateOnly.MaxValue ? DateTime.MaxValue : dayStart.AddDays(1);
+        var (dayStart, dayEnd) = UtcDayWindow(day);
 
         // A booking belongs to the day its start falls in, so one that begins before midnight and ends
         // after it is listed once, on the day it starts.
@@ -291,6 +287,26 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
             .AnyAsync(booking => booking.Id == id, cancellationToken);
 
         return isKnown ? AlreadyCancelled(id) : BookingNotFound(id);
+    }
+
+    /// <summary>
+    /// The half-open window <c>[start, end)</c> of one UTC calendar day, both ends stated as UTC instants.
+    /// Every day ends at its next midnight except the last representable one, which has none and so ends at
+    /// <see cref="DateTime.MaxValue" />. That value is specified as UTC on purpose: a bare
+    /// <see cref="DateTime.MaxValue" /> is <see cref="DateTimeKind.Unspecified" />, and the UTC value
+    /// converter rewrites an unspecified instant against the host zone, which shortens the window on hosts
+    /// east of UTC until bookings that start late on <c>9999-12-31</c> fall outside it. Nothing is lost by
+    /// the exclusive bound: a start at <see cref="DateTime.MaxValue" /> could not carry a later end.
+    /// </summary>
+    internal static (DateTime Start, DateTime EndExclusive) UtcDayWindow(DateOnly day)
+    {
+        var start = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+        var endExclusive = day == DateOnly.MaxValue
+            ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
+            : start.AddDays(1);
+
+        return (start, endExclusive);
     }
 
     /// <summary>
