@@ -11,16 +11,18 @@ using Riva.Api.Validation;
 namespace Riva.Api.Controllers;
 
 /// <summary>
-/// Reads the bookings of one UTC day and creates new ones. The day window is a backend concern: the client
-/// asks for a calendar date and gets one flat array for it, which it groups by room. Only active bookings
-/// are listed, and the order is deterministic (room, then start) so the schedule never reshuffles between
-/// requests. Creation validates the whole request before touching the database and answers one RFC 7807
-/// body holding every violation, so the client never has to string-match prose and never sees a constraint
-/// failure from SQLite as a 500. A request for time the room already holds is a 409 whose body names the
-/// booking that blocks it; overlap is judged over half-open intervals, so adjacent bookings are legal.
-/// The check and the insert of one creation run inside a single serializable transaction, which SQLite
+/// Reads the bookings of one UTC day, creates new ones and cancels existing ones. The day window is a backend
+/// concern: the client asks for a calendar date and gets one flat array for it, which it groups by room. Only
+/// active bookings are listed, and the order is deterministic (room, then start) so the schedule never
+/// reshuffles between requests. Creation validates the whole request before touching the database and answers
+/// one RFC 7807 body holding every violation, so the client never has to string-match prose and never sees a
+/// constraint failure from SQLite as a 500. A request for time the room already holds is a 409 whose body
+/// names the booking that blocks it; overlap is judged over half-open intervals, so adjacent bookings are
+/// legal. The check and the insert of one creation run inside a single serializable transaction, which SQLite
 /// starts as a write transaction, so two requests arriving together cannot both pass the check: the second
-/// one waits, then sees the row the first one committed and answers the same 409.
+/// one waits, then sees the row the first one committed and answers the same 409. Cancellation is a soft
+/// cancel: the row keeps what was booked and records when it was cancelled, which is what releases the slot —
+/// the listing and the overlap check both ignore cancelled rows.
 /// </summary>
 [ApiController]
 [Route("api/bookings")]
@@ -40,6 +42,12 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
 
     /// <summary>Raised when the requested interval overlaps one an active booking already holds.</summary>
     private const string BookingConflictErrorCode = "booking_conflict";
+
+    /// <summary>Raised when a booking identity does not exist.</summary>
+    private const string BookingNotFoundErrorCode = "booking_not_found";
+
+    /// <summary>Raised when a booking is already cancelled, so there is no active slot left to release.</summary>
+    private const string AlreadyCancelledErrorCode = "already_cancelled";
 
     /// <summary>Raised when another writer held the database's write lock for longer than we wait.</summary>
     private const string DatabaseBusyErrorCode = "database_busy";
@@ -191,10 +199,59 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
             booking.StartAt,
             booking.EndAt);
 
-        // The created booking is addressable by its identity; RIVA-9 hangs cancellation off the same URI.
+        // The created booking is addressable by its identity, which is also the URI that cancels it.
         var location = string.Create(CultureInfo.InvariantCulture, $"/api/bookings/{booking.Id}");
 
         return Created(location, response);
+    }
+
+    /// <summary>
+    /// Cancels one booking without deleting it: the row keeps what was booked and records when it was
+    /// cancelled, and the slot becomes bookable again because both the listing and the overlap check ignore
+    /// cancelled rows. Cancellation is terminal — nothing in this API clears <see cref="Booking.CancelledAt" />
+    /// — so a booking that is already cancelled answers 409 instead of reporting a success that released
+    /// nothing, and an identity the database does not hold answers 404. Neither refusal changes a row.
+    /// </summary>
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Cancel(int id, CancellationToken cancellationToken)
+    {
+        var cancelledAt = DateTime.UtcNow;
+
+        int cancelledCount;
+        try
+        {
+            // The whole state change is one conditional UPDATE, and SQLite applies it atomically: the row is
+            // either stamped or not matched at all. So two requests for one booking cannot both report
+            // success, the second cannot overwrite the timestamp the first stored, and a cancelled row is
+            // never touched again. No other column is named, so the start, end, room and booker name survive
+            // by construction rather than by copying them back.
+            cancelledCount = await context
+                .Bookings
+                .Where(booking => booking.Id == id && booking.CancelledAt == null)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(booking => booking.CancelledAt, cancelledAt),
+                    cancellationToken);
+        }
+        catch (Exception exception) when (IsDatabaseBusy(exception))
+        {
+            // Same stance as creation: a lock we could not outwait leaves the outcome unknown, which is a
+            // retryable outage rather than an error in the request.
+            return DatabaseBusy();
+        }
+
+        if (cancelledCount == 1)
+        {
+            return NoContent();
+        }
+
+        // Nothing was stamped, so the identity is either unknown or already cancelled. This read is what
+        // tells the two apart, and it changes nothing.
+        var isKnown = await context
+            .Bookings
+            .AsNoTracking()
+            .AnyAsync(booking => booking.Id == id, cancellationToken);
+
+        return isKnown ? AlreadyCancelled(id) : BookingNotFound(id);
     }
 
     /// <summary>
@@ -340,6 +397,43 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
 
         return sqliteException is not null
             && sqliteException.SqliteErrorCode is SqliteBusyResultCode or SqliteLockedResultCode;
+    }
+
+    /// <summary>
+    /// Answers a cancellation for a booking that is already cancelled. The slot is not held by this row any
+    /// more, so there is nothing left to release and a silent success would let the client believe it just
+    /// freed time it had in fact freed earlier.
+    /// </summary>
+    private ActionResult AlreadyCancelled(int bookingId)
+    {
+        return Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            title: "Booking already cancelled.",
+            detail: string.Create(
+                CultureInfo.InvariantCulture,
+                $"Booking {bookingId} was already cancelled, so its slot was already free."),
+            extensions: new Dictionary<string, object?>
+            {
+                [ErrorCodeExtensionName] = AlreadyCancelledErrorCode,
+            });
+    }
+
+    /// <summary>
+    /// Answers a cancellation for an identity the database does not hold. The request is well formed, so this
+    /// is a missing resource rather than a field error.
+    /// </summary>
+    private ActionResult BookingNotFound(int bookingId)
+    {
+        return Problem(
+            statusCode: StatusCodes.Status404NotFound,
+            title: "Booking not found.",
+            detail: string.Create(
+                CultureInfo.InvariantCulture,
+                $"No booking with identity {bookingId} exists."),
+            extensions: new Dictionary<string, object?>
+            {
+                [ErrorCodeExtensionName] = BookingNotFoundErrorCode,
+            });
     }
 
     /// <summary>
