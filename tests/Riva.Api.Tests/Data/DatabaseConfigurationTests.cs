@@ -66,4 +66,32 @@ public sealed class DatabaseConfigurationTests
 
         Assert.Equal(configured, DatabaseConfiguration.ResolveConnectionString(configuration));
     }
+
+    [Fact]
+    public void Missing_busy_timeout_falls_back_to_the_default()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+
+        Assert.Equal(
+            DatabaseConfiguration.DefaultBusyTimeoutMilliseconds,
+            DatabaseConfiguration.ResolveBusyTimeoutMilliseconds(configuration));
+    }
+
+    [Theory]
+    [InlineData("2500", 2500)]
+    [InlineData("0", 0)] // zero is SQLite's own default: no wait
+    [InlineData("-1", DatabaseConfiguration.DefaultBusyTimeoutMilliseconds)]
+    [InlineData("soon", DatabaseConfiguration.DefaultBusyTimeoutMilliseconds)]
+    [InlineData("", DatabaseConfiguration.DefaultBusyTimeoutMilliseconds)]
+    public void Busy_timeout_is_read_or_falls_back_to_the_default(string configured, int expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [DatabaseConfiguration.BusyTimeoutMillisecondsKey] = configured,
+            })
+            .Build();
+
+        Assert.Equal(expected, DatabaseConfiguration.ResolveBusyTimeoutMilliseconds(configuration));
+    }
 }

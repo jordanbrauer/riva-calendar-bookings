@@ -5,8 +5,16 @@ var builder = WebApplication.CreateBuilder(args);
 
 // AddControllersWithViews also registers API controllers.
 builder.Services.AddControllersWithViews();
+
+// Every connection waits for SQLite's single writer instead of failing the statement that found the
+// database locked. The value is per connection, so it is applied by an interceptor on open. journal_mode
+// needs nothing here: EF Core creates and migrates the file in WAL, and the test fixture refuses to run
+// unless it is (see RivaApiFixture.InitializeAsync).
 builder.Services.AddDbContext<BookingDbContext>(options =>
-    options.UseSqlite(DatabaseConfiguration.ResolveConnectionString(builder.Configuration)));
+    options
+        .UseSqlite(DatabaseConfiguration.ResolveConnectionString(builder.Configuration))
+        .AddInterceptors(new SqliteBusyTimeoutInterceptor(
+            DatabaseConfiguration.ResolveBusyTimeoutMilliseconds(builder.Configuration))));
 
 var app = builder.Build();
 

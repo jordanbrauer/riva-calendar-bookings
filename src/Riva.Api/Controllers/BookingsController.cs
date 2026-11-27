@@ -1,5 +1,7 @@
+using System.Data;
 using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Riva.Api.Contracts;
 using Riva.Api.Data;
@@ -16,6 +18,9 @@ namespace Riva.Api.Controllers;
 /// body holding every violation, so the client never has to string-match prose and never sees a constraint
 /// failure from SQLite as a 500. A request for time the room already holds is a 409 whose body names the
 /// booking that blocks it; overlap is judged over half-open intervals, so adjacent bookings are legal.
+/// The check and the insert of one creation run inside a single serializable transaction, which SQLite
+/// starts as a write transaction, so two requests arriving together cannot both pass the check: the second
+/// one waits, then sees the row the first one committed and answers the same 409.
 /// </summary>
 [ApiController]
 [Route("api/bookings")]
@@ -35,6 +40,18 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
 
     /// <summary>Raised when the requested interval overlaps one an active booking already holds.</summary>
     private const string BookingConflictErrorCode = "booking_conflict";
+
+    /// <summary>Raised when another writer held the database's write lock for longer than we wait.</summary>
+    private const string DatabaseBusyErrorCode = "database_busy";
+
+    /// <summary>Seconds a client is asked to wait before retrying a <see cref="DatabaseBusyErrorCode" />.</summary>
+    private const string DatabaseBusyRetryAfterSeconds = "1";
+
+    /// <summary>SQLite's <c>SQLITE_BUSY</c>: the database is locked by another connection.</summary>
+    private const int SqliteBusyResultCode = 5;
+
+    /// <summary>SQLite's <c>SQLITE_LOCKED</c>: the table is locked by another connection in this process.</summary>
+    private const int SqliteLockedResultCode = 6;
 
     /// <summary>The <see cref="ProblemDetails" /> extension member carrying the blocking booking.</summary>
     private const string BlockingBookingExtensionName = "booking";
@@ -95,6 +112,8 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
 
         var validatedBooking = validation.Booking!;
 
+        // The room lookup stays outside the transaction: it reads a row that never changes after the seed,
+        // so it needs no lock, and an unknown room is answered without opening a write transaction.
         var roomName = await context
             .Rooms
             .AsNoTracking()
@@ -107,6 +126,37 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
             return RoomNotFound(validatedBooking.RoomId);
         }
 
+        try
+        {
+            return await CreateInSerializableTransactionAsync(validatedBooking, roomName, cancellationToken);
+        }
+        catch (Exception exception) when (IsDatabaseBusy(exception))
+        {
+            // Overlapping requests never land here: the transaction serialises them and the loser sees the
+            // winner's row. This is some other writer holding SQLite's single write lock for longer than the
+            // connection waits (see SqliteBusyTimeoutInterceptor), which leaves the outcome of this request
+            // unknown. That is neither a conflict nor a bug in the request, so it answers 503 with a retry
+            // hint rather than the 500 an uncaught SqliteException would become.
+            return DatabaseBusy();
+        }
+    }
+
+    /// <summary>
+    /// Runs the overlap check and the insert inside one serializable transaction, which Microsoft.Data.Sqlite
+    /// starts as <c>BEGIN IMMEDIATE</c>: the write lock is taken before the check reads anything and held
+    /// until the commit, so no other request can insert between the check and the insert. A concurrent
+    /// request waits for that commit and then finds the row in its own check, which is what turns the racing
+    /// pair into one 201 and one 409 instead of two 201s or a constraint violation.
+    /// </summary>
+    private async Task<ActionResult<BookingResponse>> CreateInSerializableTransactionAsync(
+        ValidatedBooking validatedBooking,
+        string roomName,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable,
+            cancellationToken);
+
         // The overlap check runs before the entity is built and added, so a rejected request never reaches
         // the INSERT. That also keeps the schema's partial unique index from turning an equal start instant
         // in the same room into a 500: two intervals that begin together overlap under this predicate.
@@ -114,6 +164,7 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
 
         if (blockingBooking is not null)
         {
+            // Disposing the transaction rolls it back; the check wrote nothing to keep.
             return BookingConflict(blockingBooking);
         }
 
@@ -127,6 +178,10 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
 
         context.Bookings.Add(booking);
         await context.SaveChangesAsync(cancellationToken);
+
+        // The row is only visible to other requests once this commits, so nothing reads a booking that a
+        // failed commit rolled back.
+        await transaction.CommitAsync(cancellationToken);
 
         var response = new BookingResponse(
             booking.Id,
@@ -251,6 +306,40 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
                 [ErrorCodeExtensionName] = BookingConflictErrorCode,
                 [BlockingBookingExtensionName] = blockingBooking,
             });
+    }
+
+    /// <summary>
+    /// Answers a request that could not be decided because another writer held SQLite's write lock for
+    /// longer than the connection waits. Retrying can succeed, so this is a temporary outage rather than an
+    /// error in the request; <c>Retry-After</c> says so without the client having to read prose.
+    /// </summary>
+    private ActionResult DatabaseBusy()
+    {
+        Response.Headers.RetryAfter = DatabaseBusyRetryAfterSeconds;
+
+        return Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "Database busy.",
+            detail: "The database stayed locked for longer than this request could wait; retry the request.",
+            extensions: new Dictionary<string, object?>
+            {
+                [ErrorCodeExtensionName] = DatabaseBusyErrorCode,
+            });
+    }
+
+    /// <summary>
+    /// Recognises SQLite's busy failures, whether the statement that hit them was the transaction's own
+    /// <c>BEGIN IMMEDIATE</c> (thrown as <see cref="SqliteException" />) or an insert EF Core wraps in a
+    /// <see cref="DbUpdateException" />. <see cref="SqliteException.SqliteErrorCode" /> is the primary result
+    /// code, so the extended codes (<c>SQLITE_BUSY_SNAPSHOT</c> and friends) are covered by the same values.
+    /// </summary>
+    private static bool IsDatabaseBusy(Exception exception)
+    {
+        var sqliteException = exception as SqliteException
+            ?? (exception as DbUpdateException)?.InnerException as SqliteException;
+
+        return sqliteException is not null
+            && sqliteException.SqliteErrorCode is SqliteBusyResultCode or SqliteLockedResultCode;
     }
 
     /// <summary>

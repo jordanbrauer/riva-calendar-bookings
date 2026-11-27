@@ -32,12 +32,7 @@ public sealed class RivaApiFixture : IAsyncLifetime
         // disabling pooling here would hide the requirement instead of meeting it.
         ConnectionString = new SqliteConnectionStringBuilder { DataSource = DatabasePath }.ConnectionString;
 
-        _application = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    [$"ConnectionStrings:{DatabaseConfiguration.ConnectionStringName}"] = ConnectionString,
-                })));
+        _application = CreateApplication(new Dictionary<string, string?>());
     }
 
     /// <summary>Absolute path of this fixture's database file.</summary>
@@ -48,6 +43,18 @@ public sealed class RivaApiFixture : IAsyncLifetime
 
     /// <summary>The running application's container, the same one its requests resolve services from.</summary>
     public IServiceProvider Services => _application.Services;
+
+    /// <summary>
+    /// Hosts this fixture's database with extra configuration overrides, for a test that has to change a
+    /// database setting rather than the file. The overrides win over the fixture's own values, and the
+    /// caller owns the returned host: <see cref="CreateClient()" /> is the shared one this fixture disposes.
+    /// </summary>
+    public WebApplicationFactory<Program> CreateApplication(IReadOnlyDictionary<string, string?> settings)
+    {
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                MergeSettings(settings))));
+    }
 
     /// <summary>Reads the connection settings of a fresh connection to this fixture's file.</summary>
     public async Task<ConnectionSettings> ReadConnectionSettingsAsync()
@@ -126,6 +133,25 @@ public sealed class RivaApiFixture : IAsyncLifetime
             // fails loudly instead of being swept away, which would hide a file the fixture left locked.
             Directory.Delete(_directory);
         }
+    }
+
+    /// <summary>
+    /// The configuration every host this fixture builds starts from — its own database file — with the
+    /// caller's overrides layered on top.
+    /// </summary>
+    private Dictionary<string, string?> MergeSettings(IReadOnlyDictionary<string, string?> settings)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            [$"ConnectionStrings:{DatabaseConfiguration.ConnectionStringName}"] = ConnectionString,
+        };
+
+        foreach (var (key, value) in settings)
+        {
+            values[key] = value;
+        }
+
+        return values;
     }
 
     private IEnumerable<string> SidecarPaths()
