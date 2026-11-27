@@ -7,6 +7,8 @@
     "dev": "vite",
     "prebuild": "node -e \"const fs=require('node:fs');for (const p of ['../src/Riva.Api/wwwroot/assets','../src/Riva.Api/wwwroot/index.html']) fs.rmSync(p,{recursive:true,force:true})\"",
     "build": "vue-tsc -b && vite build",
+    "format": "biome check --write --unsafe .",
+    "format:check": "biome ci .",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "vue-tsc -b"
@@ -16,6 +18,7 @@
     "vue": "^3.5.44"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.2",
     "@vitejs/plugin-vue": "^6.0.10",

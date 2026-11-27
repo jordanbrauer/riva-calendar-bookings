@@ -38,13 +38,17 @@ export PATH="$DOTNET_ROOT:$DOTNET_ROOT/tools:$PATH"
 | Frontend deps | `cd web && npm install` |
 | Frontend typecheck | `cd web && npm run typecheck` |
 | Frontend tests | `cd web && npm test` |
+| Format C# | `dotnet format Riva.slnx` (fixes; reads `.editorconfig`) |
+| Format/lint the SPA | `cd web && npm run format` (Biome; fixes, includes Tailwind class sorting) |
+| Verify formatting (what CI runs) | `dotnet format Riva.slnx --verify-no-changes --no-restore` and `cd web && npm run format:check` |
 | Build SPA into wwwroot | `cd web && npm run build` |
 | Run app (port 5080) | `dotnet run --project src/Riva.Api` |
 | Dev with HMR (port 5173, proxies `/api`) | `cd web && npm run dev` |
 
 Before reporting work as done, run: `dotnet build Riva.slnx`, `dotnet test Riva.slnx`, `cd web && npm run
-typecheck && npm test`. If you touched Vite config or the Razor shell, also `npm run build` and curl
-`/`, `/api/health`, and `/assets/index.js` against a running app.
+typecheck && npm test`, and both formatting gates (`dotnet format Riva.slnx --verify-no-changes
+--no-restore`, `cd web && npm run format:check`). If you touched Vite config or the Razor shell, also
+`npm run build` and curl `/`, `/api/health`, and `/assets/index.js` against a running app.
 
 ## Layout
 
@@ -62,6 +66,19 @@ web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
 
 ## Conventions
 
+- **One formatter per stack, both configured at the repository root.** C# formatting and analyzer severities
+  live in `.editorconfig` (`dotnet format`); everything under `web/` is formatted and linted by
+  `biome.json` (Biome 2). Biome is scoped to `web/**` so it never parses the Razor views, and the gates in
+  the table above — not editor defaults — are what enforce both.
+- `.editorconfig` carries the analyzer severities the gate depends on. `ASP0027` is switched off there on
+  purpose: it wants `public partial class Program { }` deleted, and that class is the
+  `WebApplicationFactory<Program>` hook the integration tests need. Do not "fix" it.
+- Biome's Tailwind class ordering is `lint/nursery/useTailwindSortedClasses`, raised to `error` because Biome
+  defaults nursery rules to `info` and `biome ci` would report unsorted classes without failing. Autofix only
+  happens under `--unsafe` (`npm run format` passes it). `css.parser.tailwindDirectives` is what lets the CSS
+  parser accept `@theme`/`@apply`. Biome inherits the repository `.gitignore`, so `node_modules/` and `obj/`
+  are never scanned; the `web/**` include is what keeps `src/` (Razor views, `wwwroot`) and `web/public/`
+  static assets out of reach.
 - .NET 10, nullable enabled, `TreatWarningsAsErrors` on in both projects — a warning fails the build.
 - MVC controllers (`AddControllersWithViews`), not minimal APIs. API routes are attribute-routed under `/api`.
 - `Program.cs` ends with `public partial class Program { }` for `WebApplicationFactory<Program>`; keep it.

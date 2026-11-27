@@ -50,6 +50,38 @@ Please add or update tests with any behaviour change, and run the full set above
 Backend tests exercise the real HTTP pipeline through `WebApplicationFactory<Program>`; frontend tests mount
 SFCs with `@vue/test-utils` and stub `fetch`.
 
+## Formatting and linting
+
+Formatting is not left to editor defaults: one formatter per stack, both configured at the repository root.
+
+```bash
+dotnet format Riva.slnx                                    # C#, via .editorconfig
+cd web && npm run format                                   # Vue/TS/CSS/JSON, via biome.json
+
+dotnet format Riva.slnx --verify-no-changes --no-restore   # gates
+cd web && npm run format:check
+```
+
+- **C#: `dotnet format`** reads `.editorconfig`, which holds the whitespace rules, the style rules, and the
+explicit analyzer severities the gate relies on. One suppression is deliberate: `ASP0027` asks for
+`public partial class Program { }` to be deleted, and that class is the `WebApplicationFactory<Program>`
+hook the integration tests need, so the rule is off rather than the class being removed.
+- **Frontend: Biome** reads `biome.json`. Vue single-file components are formatted because
+`html.experimentalFullSupportEnabled` and `html.formatter.enabled` are on; `css.parser.tailwindDirectives`
+lets the CSS parser accept Tailwind's at-rules such as `@theme` and `@apply`; Tailwind class order is
+enforced by `lint/nursery/useTailwindSortedClasses`, which is raised from Biome's default `info` to `error`
+so the gate fails instead of mentioning unsorted classes, and which only autofixes under `--unsafe` (which
+`npm run format` passes). Biome is scoped to `web/**`, inherits the repository `.gitignore`, and formats
+JSON as well; run it from `web/`, where the devDependency and these scripts live. `web/public/**` is
+excluded on purpose: those are static assets (the favicon), not source to reformat.
+- The JavaScript formatter is configured to match the sources that were already here — single quotes, no
+semicolons, trailing commas, 100 columns — so the first pass reformatted only what was actually
+inconsistent instead of every line. `biome.json` itself is strict JSON (Biome only accepts comments in a
+`biome.jsonc`), so the rationale for each choice lives here rather than inline.
+- `npm run format:check` is `biome ci .`: it writes nothing and fails on formatting, import-order, and
+Tailwind class-order findings, plus lint **errors**. Lint **warnings** are reported without failing, because
+Biome's `recommended` preset emits warnings — do not assume a green gate means every lint hint is gone.
+
 ## Project conventions
 
 - **Controllers, not minimal APIs.** API endpoints live in `src/Riva.Api/Controllers` and are

@@ -1,0 +1,189 @@
+# Editor configuration for Riva.
+#
+# This file is the single source of truth for C# style, whitespace, and analyzer severities. `dotnet format`
+# reads it, and the CI gate runs `dotnet format Riva.slnx --verify-no-changes --no-restore`, which is why the
+# severities below are spelled out instead of left to the SDK's implicit defaults: `dotnet format` only
+# reports diagnostics at or above the gate's threshold (`warning` by default), so a rule left at `suggestion`
+# would be invisible to the gate. Every severity here is a deliberate decision, not an inherited default.
+#
+# The `[*]` baseline below (charset, line endings, indentation) applies to every file in the repository; the
+# C# sections after it are what Biome's `web/**` scope leaves to `biome.json`.
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.{cs,csx}]
+indent_size = 4
+tab_width = 4
+
+[*.{csproj,props,targets,slnx,json,jsonc,yml,yaml}]
+indent_size = 2
+
+[*.cshtml]
+indent_size = 4
+tab_width = 4
+
+[*.md]
+# Trailing whitespace is meaningful in Markdown (hard line breaks) and hand-wrapped prose lives here.
+trim_trailing_whitespace = false
+
+[*.cs]
+
+############################
+# Analyzer severities
+############################
+# ASP0027 suggests deleting `public partial class Program { }` because .NET 10 can make the generated
+# `Program` class public on its own. The tests host the app with `WebApplicationFactory<Program>`, and this
+# repository keeps the explicit partial class (see AGENTS.md and CONTRIBUTING.md), so the rule is off
+# deliberately rather than the class being deleted. Revisit only when the tests stop naming `Program`.
+dotnet_diagnostic.ASP0027.severity = none
+
+# Unused `using` directives are build noise that a formatting pass should have removed.
+dotnet_diagnostic.IDE0005.severity = warning
+
+# CA1861 wants constant array arguments hoisted into `static readonly` fields for allocation reasons. It
+# fires once, in a test that asserts a two-element array inline; hoisting it into a field would only add
+# indirection, so it is pinned to a suggestion and stays outside the gate.
+dotnet_diagnostic.CA1861.severity = suggestion
+
+# CA1707 permits underscores in test method names (`Room_persists_its_identity_and_display_name`), which is
+# the readable xUnit convention used throughout `tests/`.
+dotnet_diagnostic.CA1707.severity = none
+
+############################
+# Formatting: whitespace
+############################
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+csharp_new_line_before_members_in_object_initializers = true
+csharp_new_line_before_members_in_anonymous_types = true
+csharp_new_line_between_query_expression_clauses = true
+
+csharp_indent_case_contents = true
+csharp_indent_case_contents_when_block = false
+csharp_indent_switch_labels = true
+csharp_indent_labels = one_less_than_current
+csharp_indent_braces = false
+
+csharp_space_after_cast = false
+csharp_space_after_keywords_in_control_flow_statements = true
+csharp_space_between_parentheses = false
+csharp_space_before_colon_in_inheritance_clause = true
+csharp_space_after_colon_in_inheritance_clause = true
+csharp_space_around_binary_operators = before_and_after
+csharp_space_between_method_declaration_parameter_list_parentheses = false
+csharp_space_between_method_declaration_empty_parameter_list_parentheses = false
+csharp_space_between_method_declaration_name_and_open_parenthesis = false
+csharp_space_between_method_call_parameter_list_parentheses = false
+csharp_space_between_method_call_empty_parameter_list_parentheses = false
+csharp_space_between_method_call_name_and_opening_parenthesis = false
+csharp_space_after_comma = true
+csharp_space_before_comma = false
+csharp_space_after_dot = false
+csharp_space_before_dot = false
+csharp_space_after_semicolon_in_for_statement = true
+csharp_space_before_semicolon_in_for_statement = false
+csharp_space_around_declaration_statements = false
+csharp_space_before_open_square_brackets = false
+csharp_space_between_empty_square_brackets = false
+csharp_space_between_square_brackets = false
+
+############################
+# Formatting: using directives
+############################
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+
+############################
+# Style rules
+############################
+# Enforced by the gate (`warning`): the two rules that mirror the conventions in AGENTS.md.
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_using_directive_placement = outside_namespace:warning
+
+# The rules below are the house style at `suggestion` severity: `dotnet format style` can apply them on
+# request, but they stay below the gate so it reports real drift instead of taste. Not every existing file
+# follows all of them yet; moving one to `warning` is how it becomes enforced.
+csharp_prefer_braces = when_multiline:suggestion
+csharp_prefer_simple_using_statement = true:suggestion
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = true:suggestion
+csharp_style_expression_bodied_methods = false:suggestion
+csharp_style_expression_bodied_constructors = false:suggestion
+csharp_style_expression_bodied_operators = false:suggestion
+csharp_style_expression_bodied_properties = true:suggestion
+csharp_style_expression_bodied_indexers = true:suggestion
+csharp_style_expression_bodied_accessors = true:suggestion
+csharp_style_expression_bodied_lambdas = true:suggestion
+csharp_style_expression_bodied_local_functions = false:suggestion
+csharp_style_inlined_variable_declaration = true:suggestion
+csharp_style_throw_expression = true:suggestion
+csharp_style_conditional_delegate_call = true:suggestion
+csharp_style_prefer_index_operator = true:suggestion
+csharp_style_prefer_range_operator = true:suggestion
+csharp_style_deconstructed_variable_declaration = true:suggestion
+csharp_preferred_modifier_order = public,private,protected,internal,file,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,required,volatile,async:suggestion
+
+dotnet_style_qualification_for_field = false:suggestion
+dotnet_style_qualification_for_property = false:suggestion
+dotnet_style_qualification_for_method = false:suggestion
+dotnet_style_qualification_for_event = false:suggestion
+dotnet_style_predefined_type_for_locals_parameters_members = true:suggestion
+dotnet_style_predefined_type_for_member_access = true:suggestion
+dotnet_style_require_accessibility_modifiers = for_non_interface_members:suggestion
+dotnet_style_readonly_field = true:suggestion
+dotnet_style_object_initializer = true:suggestion
+dotnet_style_collection_initializer = true:suggestion
+dotnet_style_coalesce_expression = true:suggestion
+dotnet_style_null_propagation = true:suggestion
+dotnet_style_explicit_tuple_names = true:suggestion
+dotnet_style_prefer_is_null_check_over_reference_equality_method = true:suggestion
+dotnet_style_prefer_inferred_tuple_names = true:suggestion
+dotnet_style_prefer_inferred_anonymous_type_member_names = true:suggestion
+dotnet_style_parentheses_in_arithmetic_binary_operators = always_for_clarity:suggestion
+dotnet_style_parentheses_in_relational_binary_operators = always_for_clarity:suggestion
+dotnet_style_parentheses_in_other_binary_operators = always_for_clarity:suggestion
+
+############################
+# Naming
+############################
+# Interfaces take an `I` prefix, private instance fields take an `_` prefix, and constants stay PascalCase.
+# Rules are evaluated in order, so the constants rule must come first.
+dotnet_naming_rule.constants_should_be_pascal_case.severity = suggestion
+dotnet_naming_rule.constants_should_be_pascal_case.symbols = constant_symbols
+dotnet_naming_rule.constants_should_be_pascal_case.style = pascal_case_style
+
+dotnet_naming_symbols.constant_symbols.applicable_kinds = field
+dotnet_naming_symbols.constant_symbols.required_modifiers = const
+
+dotnet_naming_style.pascal_case_style.capitalization = pascal_case
+
+dotnet_naming_rule.private_fields_should_be_prefixed_with_underscore.severity = suggestion
+dotnet_naming_rule.private_fields_should_be_prefixed_with_underscore.symbols = private_field_symbols
+dotnet_naming_rule.private_fields_should_be_prefixed_with_underscore.style = underscore_camel_case
+
+dotnet_naming_symbols.private_field_symbols.applicable_kinds = field
+dotnet_naming_symbols.private_field_symbols.applicable_accessibilities = private
+
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+
+dotnet_naming_rule.interfaces_should_be_prefixed_with_i.severity = suggestion
+dotnet_naming_rule.interfaces_should_be_prefixed_with_i.symbols = interface_symbols
+dotnet_naming_rule.interfaces_should_be_prefixed_with_i.style = begins_with_i
+
+dotnet_naming_symbols.interface_symbols.applicable_kinds = interface
+dotnet_naming_symbols.interface_symbols.applicable_accessibilities = *
+
+dotnet_naming_style.begins_with_i.required_prefix = I
+dotnet_naming_style.begins_with_i.capitalization = pascal_case

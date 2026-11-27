@@ -24,7 +24,11 @@ onMounted(async () => {
         :is="status === 'ok' ? CheckCircleIcon : ExclamationTriangleIcon"
         aria-hidden="true"
         class="size-5"
-        :class="status === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'"
+        :class="
+          status === 'ok'
+            ? 'text-emerald-600 dark:text-emerald-400'
+            : 'text-amber-600 dark:text-amber-400'
+        "
       />
       API status:
       <strong data-testid="api-status" class="font-semibold text-slate-900 dark:text-slate-100">
