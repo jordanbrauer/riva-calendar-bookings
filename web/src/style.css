@@ -1,1 +1,29 @@
 @import "tailwindcss";
+
+/*
+ * One palette pair and no toggle: the document supports both schemes, so the browser follows the operating
+ * system preference — the same preference the `dark:` variants in the components react to. Declaring this
+ * is what makes native chrome follow the surface: without it a date, time or select control is painted with
+ * the browser's light chrome even when the utilities have given its background a dark colour.
+ */
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  /*
+   * The page background belongs here, not in the Vue tree: the Razor shell links this file in <head>, so the
+   * first paint already carries the effective palette and a dark-preference browser never flashes a white
+   * page while the SPA mounts. The same utilities on the Razor <body> would emit no CSS at all, because
+   * Tailwind only scans web/ for class names (it would need an `@source` line for the views).
+   */
+  body {
+    @apply bg-slate-50 text-slate-900;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    body {
+      @apply bg-slate-950 text-slate-100;
+    }
+  }
+}

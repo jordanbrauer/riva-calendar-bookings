@@ -31,5 +31,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.ts'],
+    // The colour-scheme test asserts on the stylesheet Tailwind compiles, so CSS imports have to be
+    // processed instead of stubbed out.
+    css: true,
   },
 })
