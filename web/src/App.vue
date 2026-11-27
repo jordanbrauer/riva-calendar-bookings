@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import {
+  CheckCircleIcon,
+  ExclamationCircleIcon,
+  ExclamationTriangleIcon,
+} from '@heroicons/vue/24/outline'
 import BookingForm from './components/BookingForm.vue'
 import DayPicker from './components/DayPicker.vue'
 import RoomCard from './components/RoomCard.vue'
 import { useBookings } from './useBookings'
+import { useCancellation } from './useCancellation'
 
 const { day, rooms, state, error, bookingsOf, selectDay, refresh } = useBookings()
+const { cancellingIds, feedback, cancel } = useCancellation(refresh)
 </script>
 
 <template>
@@ -21,6 +27,26 @@ const { day, rooms, state, error, bookingsOf, selectDay, refresh } = useBookings
     </header>
 
     <BookingForm :day="day" :rooms="rooms" @created="refresh" />
+
+    <p
+      v-if="feedback?.tone === 'success'"
+      data-testid="cancel-success"
+      role="status"
+      class="flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200"
+    >
+      <CheckCircleIcon class="size-5" aria-hidden="true" />
+      {{ feedback.text }}
+    </p>
+
+    <p
+      v-if="feedback?.tone === 'failure'"
+      data-testid="cancel-failure"
+      role="alert"
+      class="flex items-center gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-700 dark:bg-red-950 dark:text-red-200"
+    >
+      <ExclamationCircleIcon class="size-5" aria-hidden="true" />
+      {{ feedback.text }}
+    </p>
 
     <p v-if="state === 'loading'" role="status" class="text-sm text-slate-600 dark:text-slate-400">
       Loading the schedule…
@@ -49,7 +75,14 @@ const { day, rooms, state, error, bookingsOf, selectDay, refresh } = useBookings
       <p v-if="rooms.length === 0" class="text-sm text-slate-600 dark:text-slate-400">
         No rooms are available.
       </p>
-      <RoomCard v-for="room in rooms" :key="room.id" :room="room" :bookings="bookingsOf(room.id)" />
+      <RoomCard
+        v-for="room in rooms"
+        :key="room.id"
+        :room="room"
+        :bookings="bookingsOf(room.id)"
+        :cancelling-ids="cancellingIds"
+        @cancel="cancel"
+      />
     </div>
   </main>
 </template>

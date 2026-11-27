@@ -40,6 +40,21 @@ function respondWith(status: number, body: unknown): StubResponse {
   return { ok: status >= 200 && status < 300, status, json: async () => body }
 }
 
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
+
+/** A response the test settles by hand, so "while the request is in flight" is a state the test controls. */
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+
+  return { promise, resolve }
+}
+
 /** Reads the requested day from the day-listing call, so a test can prove which day was fetched. */
 function requestedDay(url: string): string | null {
   return new URL(url, 'http://localhost').searchParams.get('date')
@@ -300,5 +315,203 @@ describe('App', () => {
 
     expect(wrapper.get('[role="status"]').text()).toContain('Loading the schedule')
     expect(wrapper.findAll('[data-testid="room"]')).toHaveLength(0)
+  })
+
+  it('cancels only the clicked booking, without confirming, and drops it after the refresh', async () => {
+    const confirm = vi.fn()
+    vi.stubGlobal('confirm', confirm)
+
+    let active = [bookingOf(1, 1, 'Ada Lovelace', 10), bookingOf(2, 1, 'Grace Hopper', 11)]
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/rooms') {
+        return respondWith(200, rooms)
+      }
+
+      if (init?.method === 'DELETE') {
+        active = active.filter((booking) => `/api/bookings/${booking.id}` !== url)
+
+        return respondWith(204, null)
+      }
+
+      return respondWith(200, active)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const controls = sectionOf(wrapper, 'Room A').findAll('[data-testid="cancel-booking"]')
+    await controls[1]?.trigger('click')
+    await flushPromises()
+
+    const deletes = fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')
+    expect(deletes.map(([url]) => url)).toEqual(['/api/bookings/2'])
+
+    // Nothing asked first: the click itself sends the request.
+    expect(confirm).not.toHaveBeenCalled()
+
+    const roomA = sectionOf(wrapper, 'Room A')
+    expect(roomA.text()).toContain('Ada Lovelace')
+    expect(roomA.text()).not.toContain('Grace Hopper')
+    expect(roomA.findAll('[data-testid="booking"]')).toHaveLength(1)
+
+    // The success is announced from the live region the form already established, and the row is gone
+    // because the schedule was re-read rather than edited locally.
+    const success = wrapper.get('[data-testid="cancel-success"]')
+    expect(success.attributes('role')).toBe('status')
+    expect(success.text()).toContain(
+      'Cancelled the 11:00–12:00 UTC Room A booking for Grace Hopper',
+    )
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('/api/bookings?date=2026-03-03')
+  })
+
+  it('disables the cancel control and sends one request when it is clicked twice in flight', async () => {
+    const response = deferred<StubResponse>()
+    const deletes: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        if (init?.method === 'DELETE') {
+          deletes.push(url)
+
+          return response.promise
+        }
+
+        return respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+      }),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const control = wrapper.get('[data-testid="cancel-booking"]')
+    await control.trigger('click')
+    await control.trigger('click')
+
+    expect(deletes).toEqual(['/api/bookings/1'])
+    expect(control.attributes('disabled')).toBeDefined()
+    expect(control.attributes('aria-busy')).toBe('true')
+
+    response.resolve(respondWith(204, null))
+    await flushPromises()
+
+    expect(deletes).toEqual(['/api/bookings/1'])
+  })
+
+  it('reports an already-cancelled booking and refreshes the stale schedule', async () => {
+    // The row is on screen, but the server has already cancelled it: the DELETE answers 409 and the
+    // refreshed listing no longer holds it at all.
+    let active = [bookingOf(1, 1, 'Ada Lovelace', 10)]
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/rooms') {
+        return respondWith(200, rooms)
+      }
+
+      if (init?.method === 'DELETE') {
+        active = []
+
+        return respondWith(409, {
+          title: 'Booking already cancelled.',
+          status: 409,
+          detail: 'Booking 1 was already cancelled, so its slot was already free.',
+          code: 'already_cancelled',
+        })
+      }
+
+      return respondWith(200, active)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="booking"]')).toHaveLength(1)
+
+    await wrapper.get('[data-testid="cancel-booking"]').trigger('click')
+    await flushPromises()
+
+    const failure = wrapper.get('[data-testid="cancel-failure"]')
+    expect(failure.attributes('role')).toBe('alert')
+    expect(failure.text()).toContain('The schedule was out of date')
+    expect(failure.text()).toContain('was already cancelled')
+    expect(failure.text()).toContain('Ada Lovelace')
+
+    // The conflict is not a silent success, and the stale row is gone because the day was re-read.
+    expect(wrapper.find('[data-testid="cancel-success"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="booking"]')).toHaveLength(0)
+    expect(sectionOf(wrapper, 'Room A').find('[data-testid="room-empty"]').exists()).toBe(true)
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('/api/bookings?date=2026-03-03')
+  })
+
+  it('books the slot a cancel released through the form without reloading the page', async () => {
+    let active = [bookingOf(1, 1, 'Ada Lovelace', 10)]
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/rooms') {
+        return respondWith(200, rooms)
+      }
+
+      if (init?.method === 'DELETE') {
+        active = active.filter((booking) => `/api/bookings/${booking.id}` !== url)
+
+        return respondWith(204, null)
+      }
+
+      if (init?.method === 'POST') {
+        const input = JSON.parse(String(init.body)) as {
+          bookerName: string
+          roomId: number
+          startAt: string
+          endAt: string
+        }
+
+        const created: Booking = {
+          id: 42,
+          roomId: input.roomId,
+          roomName: rooms.find((room) => room.id === input.roomId)?.name ?? 'Room A',
+          bookerName: input.bookerName,
+          startAt: input.startAt,
+          endAt: input.endAt,
+        }
+        active = [...active, created]
+
+        return respondWith(201, created)
+      }
+
+      return respondWith(200, active)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="cancel-booking"]').trigger('click')
+    await flushPromises()
+    expect(sectionOf(wrapper, 'Room A').text()).toContain('No bookings for this day.')
+
+    // The freed 10:00–11:00 slot is booked again in the same page, with no remount or navigation.
+    await wrapper.get('#booking-booker-name').setValue('Katherine Johnson')
+    await wrapper.get('#booking-room').setValue('1')
+    await wrapper.get('#booking-start').setValue('10:00')
+    await wrapper.get('#booking-end').setValue('11:00')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(post?.[0]).toBe('/api/bookings')
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      bookerName: 'Katherine Johnson',
+      roomId: 1,
+      startAt: '2026-03-03T10:00:00Z',
+      endAt: '2026-03-03T11:00:00Z',
+    })
+
+    const roomA = sectionOf(wrapper, 'Room A')
+    expect(roomA.findAll('[data-testid="booking"]')).toHaveLength(1)
+    expect(roomA.text()).toContain('10:00–11:00 UTC')
+    expect(roomA.text()).toContain('Katherine Johnson')
+    expect(wrapper.get('[data-testid="form-success"]').text()).toContain('Booking created.')
   })
 })
