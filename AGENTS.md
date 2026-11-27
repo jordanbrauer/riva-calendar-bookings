@@ -9,6 +9,8 @@ Work tickets through the `ship-backlog-task` skill (`.agents/skills/ship-backlog
 eligible ticket, research and plan it, implement, verify, have a fresh subagent review the diff, then land
 it as a single commit. One ticket per commit; never bundle two.
 
+For unattended runs, the `drive-backlog-run` skill (`.agents/skills/drive-backlog-run/SKILL.md`) orchestrates one milestone at a time, delegating each ticket and verifying every commit.
+
 ## What this repo is
 
 ASP.NET Core (`net10.0`) app that serves a Vue 3 + TypeScript SPA. Razor renders only the page shell
