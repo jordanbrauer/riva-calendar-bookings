@@ -1,16 +1,26 @@
 <script setup lang="ts">
 import {
+  ArrowPathIcon,
   CheckCircleIcon,
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
   PlusIcon,
 } from '@heroicons/vue/24/outline'
 import { computed, ref, watch } from 'vue'
-import { ApiError, type BookingConflict, createBooking, type FieldErrors, type Room } from '../api'
+import {
+  ApiError,
+  type Booking,
+  type BookingConflict,
+  createBooking,
+  type FieldErrors,
+  type Room,
+} from '../api'
 import { composeUtcInstant, formatUtcTime } from '../time'
 
-const props = defineProps<{ day: string; rooms: Room[] }>()
-const emit = defineEmits<{ created: [] }>()
+const props = withDefaults(defineProps<{ day: string; rooms: Room[]; loading?: boolean }>(), {
+  loading: false,
+})
+const emit = defineEmits<{ created: [booking: Booking] }>()
 
 /** The longest booker name the API accepts, so a name it would reject never becomes a request. */
 const bookerNameLimit = 140
@@ -181,6 +191,31 @@ function clear(): void {
 }
 
 /**
+ * Drops the feedback of the previous attempt the moment the user edits the form. The messages describe the
+ * values that produced them, so once a value changes they describe a request that is no longer on screen.
+ * The screen's transient message about a created booking has a lifetime of its own and is left to it; this
+ * form's inline copy goes with the edit, like every other message here.
+ */
+function dismissFeedback(): void {
+  fieldErrors.value = {}
+  conflict.value = null
+  failure.value = null
+  success.value = ''
+}
+
+/**
+ * The placeholder of a select with no room chosen: the first load has not answered yet, or the server has no
+ * rooms at all. They are different facts, so they are different sentences.
+ */
+const roomPlaceholder = computed(() => {
+  if (props.loading) {
+    return 'Loading rooms…'
+  }
+
+  return props.rooms.length === 0 ? 'No rooms available' : 'Choose a room'
+})
+
+/**
  * Validates, then creates one booking. `submitting` is set before the request starts and checked before
  * anything else, so a second click, a repeated Enter or a double dispatch in the same tick is a no-op rather
  * than a second booking attempt.
@@ -213,10 +248,15 @@ async function submit(): Promise<void> {
   submitting.value = true
 
   try {
-    await createBooking({ bookerName: bookerName.value.trim(), roomId: room, startAt, endAt })
+    const created = await createBooking({
+      bookerName: bookerName.value.trim(),
+      roomId: room,
+      startAt,
+      endAt,
+    })
     clear()
     success.value = 'Booking created.'
-    emit('created')
+    emit('created', created)
   } catch (reason) {
     showFailure(reason)
   } finally {
@@ -267,6 +307,7 @@ async function submit(): Promise<void> {
         :aria-describedby="
           errorsFor('bookerName').length > 0 ? 'booking-booker-name-error' : undefined
         "
+        @input="dismissFeedback"
       >
       <p
         v-if="errorsFor('bookerName').length > 0"
@@ -293,10 +334,9 @@ async function submit(): Promise<void> {
         "
         :aria-invalid="errorsFor('roomId').length > 0"
         :aria-describedby="errorsFor('roomId').length > 0 ? 'booking-room-error' : undefined"
+        @change="dismissFeedback"
       >
-        <option v-if="roomId === null" :value="null" disabled>
-          {{ props.rooms.length === 0 ? 'No rooms available' : 'Choose a room' }}
-        </option>
+        <option v-if="roomId === null" :value="null" disabled>{{ roomPlaceholder }}</option>
         <option v-for="room in props.rooms" :key="room.id" :value="room.id">
           {{ room.name }}
         </option>
@@ -328,6 +368,7 @@ async function submit(): Promise<void> {
           "
           :aria-invalid="errorsFor('startAt').length > 0"
           :aria-describedby="errorsFor('startAt').length > 0 ? 'booking-start-error' : undefined"
+          @input="dismissFeedback"
         >
         <p
           v-if="errorsFor('startAt').length > 0"
@@ -355,6 +396,7 @@ async function submit(): Promise<void> {
           "
           :aria-invalid="errorsFor('endAt').length > 0"
           :aria-describedby="errorsFor('endAt').length > 0 ? 'booking-end-error' : undefined"
+          @input="dismissFeedback"
         >
         <p
           v-if="errorsFor('endAt').length > 0"
@@ -373,15 +415,20 @@ async function submit(): Promise<void> {
         :disabled="submitting || roomId === null"
         class="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-not-allowed disabled:bg-slate-400 dark:disabled:bg-slate-600"
       >
-        <PlusIcon class="size-5" aria-hidden="true" />
+        <PlusIcon v-if="!submitting" class="size-5" aria-hidden="true" />
+        <ArrowPathIcon
+          v-else
+          class="size-5 motion-safe:animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
         {{ submitting ? 'Booking…' : 'Book room' }}
       </button>
     </div>
 
+    <!-- The screen's transient message announces the success; this is the inline text that stays readable. -->
     <p
       v-if="success !== ''"
       data-testid="form-success"
-      role="status"
       class="flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200"
     >
       <CheckCircleIcon class="size-5" aria-hidden="true" />

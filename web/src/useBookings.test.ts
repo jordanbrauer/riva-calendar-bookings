@@ -34,6 +34,21 @@ function respondWith(status: number, body: unknown): StubResponse {
   return { ok: status >= 200 && status < 300, status, json: async () => body }
 }
 
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
+
+/** A response the test settles by hand, so "while the request is in flight" is a state the test controls. */
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+
+  return { promise, resolve }
+}
+
 /** Reads the requested day from the day-listing call, so a test can prove which day was re-read. */
 function requestedDay(url: string): string | null {
   return new URL(url, 'http://localhost').searchParams.get('date')
@@ -45,13 +60,14 @@ function requestedDay(url: string): string | null {
  */
 const Harness = defineComponent({
   setup() {
-    const { bookings, state, error, bookingsOf, selectDay, refresh } = useBookings()
+    const { bookings, state, error, hasLoaded, bookingsOf, selectDay, refresh } = useBookings()
 
-    return { bookings, state, error, bookingsOf, selectDay, refresh }
+    return { bookings, state, error, hasLoaded, bookingsOf, selectDay, refresh }
   },
   render() {
     return h('div', [
       h('p', { 'data-testid': 'state' }, this.state),
+      h('p', { 'data-testid': 'loaded' }, String(this.hasLoaded)),
       h('p', { 'data-testid': 'error' }, this.error?.message ?? ''),
       h(
         'ul',
@@ -71,6 +87,11 @@ const Harness = defineComponent({
         'button',
         { 'data-testid': 'next-day', onClick: () => void this.selectDay('2026-03-04') },
         'next day',
+      ),
+      h(
+        'button',
+        { 'data-testid': 'same-day', onClick: () => void this.selectDay('2026-03-03') },
+        'same day',
       ),
     ])
   },
@@ -201,6 +222,139 @@ describe('useBookings', () => {
 
     const sizes = wrapper.findAll('[data-testid="group-size"]').map((row) => row.text())
     expect(sizes).toEqual(['2', '2', '1'])
+  })
+
+  it('reports the day as not loaded after a failure, so a retry starts from a skeleton', async () => {
+    let failing = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        return failing
+          ? respondWith(500, { title: 'Server error', detail: 'The day listing failed.' })
+          : respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+      }),
+    )
+
+    const wrapper = mountHarness()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="state"]').text()).toBe('error')
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('false')
+
+    failing = false
+    await wrapper.get('[data-testid="refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="state"]').text()).toBe('ready')
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('true')
+    expect(wrapper.get('[data-testid="name"]').text()).toBe('Ada Lovelace')
+  })
+
+  it('drops the previous day rows and starts unloaded while another day is picked', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-03-03T12:00:00Z'))
+
+    // The listing for the picked day stays pending, so the state between the click and the answer is visible.
+    const nextDay = deferred<StubResponse>()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        return requestedDay(url) === '2026-03-04'
+          ? nextDay.promise
+          : respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+      }),
+    )
+
+    const wrapper = mountHarness()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="name"]').text()).toBe('Ada Lovelace')
+
+    await wrapper.get('[data-testid="next-day"]').trigger('click')
+
+    // The rows of the day the user left are gone rather than shown under the new day, and the day on screen is
+    // reported as not loaded so the screen can show its skeleton instead of an empty schedule.
+    expect(wrapper.findAll('[data-testid="name"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="state"]').text()).toBe('loading')
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('false')
+
+    nextDay.resolve(respondWith(200, [bookingOf(2, 2, 'Grace Hopper', 9)]))
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="state"]').text()).toBe('ready')
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('true')
+    expect(wrapper.findAll('[data-testid="name"]').map((row) => row.text())).toEqual([
+      'Grace Hopper',
+    ])
+  })
+
+  it('does not reload the day already on screen', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-03-03T12:00:00Z'))
+
+    const fetchMock = vi.fn(async (url: string) =>
+      respondWith(200, url === '/api/rooms' ? rooms : [bookingOf(1, 1, 'Ada Lovelace', 10)]),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountHarness()
+    await flushPromises()
+    const requests = fetchMock.mock.calls.length
+
+    await wrapper.get('[data-testid="same-day"]').trigger('click')
+    await flushPromises()
+
+    // Picking the day already on screen changes nothing, so it neither re-reads the day nor blanks the rows.
+    expect(fetchMock.mock.calls.length).toBe(requests)
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('true')
+    expect(wrapper.get('[data-testid="name"]').text()).toBe('Ada Lovelace')
+  })
+
+  it('does not keep the day loaded after a refresh fails, so a retry starts from a skeleton', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-03-03T12:00:00Z'))
+
+    let failing = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        return failing
+          ? respondWith(500, { title: 'Server error', detail: 'The day listing failed.' })
+          : respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+      }),
+    )
+
+    const wrapper = mountHarness()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('true')
+
+    // A refresh of the day that was already loaded fails, so the rows are gone and nothing stands in for them.
+    failing = true
+    await wrapper.get('[data-testid="refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="state"]').text()).toBe('error')
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('false')
+
+    // The retry reports the day as not loaded, which is what puts the skeleton up instead of an empty schedule.
+    failing = false
+    await wrapper.get('[data-testid="refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="state"]').text()).toBe('ready')
+    expect(wrapper.get('[data-testid="loaded"]').text()).toBe('true')
+    expect(wrapper.get('[data-testid="name"]').text()).toBe('Ada Lovelace')
   })
 
   it('shows an error state instead of an empty schedule when the day listing fails', async () => {

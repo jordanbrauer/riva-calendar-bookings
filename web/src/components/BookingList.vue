@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ClockIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import { ArrowPathIcon, ClockIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import type { Booking } from '../api'
 import { formatUtcTime } from '../time'
 
@@ -37,7 +37,9 @@ function cancelLabel(booking: Booking): string {
       <span class="font-mono font-medium text-slate-900 dark:text-slate-100">
         {{ formatUtcTime(booking.startAt) }}–{{ formatUtcTime(booking.endAt) }} UTC
       </span>
-      <span class="text-slate-600 dark:text-slate-400">{{ booking.bookerName }}</span>
+      <span class="min-w-0 break-words text-slate-600 dark:text-slate-400">
+        {{ booking.bookerName }}
+      </span>
       <button
         type="button"
         data-testid="cancel-booking"
@@ -46,7 +48,12 @@ function cancelLabel(booking: Booking): string {
         class="ml-auto inline-flex items-center rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-not-allowed disabled:text-slate-300 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-red-400 dark:disabled:text-slate-600"
         @click="emit('cancel', booking)"
       >
-        <XMarkIcon class="size-5" aria-hidden="true" />
+        <ArrowPathIcon
+          v-if="isCancelling(booking.id)"
+          class="size-5 motion-safe:animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+        <XMarkIcon v-else class="size-5" aria-hidden="true" />
         <span class="sr-only">{{ cancelLabel(booking) }}</span>
       </button>
     </li>

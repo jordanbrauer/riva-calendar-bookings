@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Booking } from './api'
 import { useCancellation } from './useCancellation'
+import { type Notice, useNotices } from './useNotices'
 
 const booking: Booking = {
   id: 7,
@@ -64,9 +65,19 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Promise<StubRes
   return { calls, deletes: () => calls.filter((call) => call.init?.method === 'DELETE') }
 }
 
-/** The composable only needs a refresh callback, so a test needs no component to mount. */
+/**
+ * The composable only needs a refresh callback and the screen's notice store, so a test needs no component to
+ * mount. Every message a cancellation produces lands in that store.
+ */
 function cancellationOver(refresh = vi.fn(async () => {})) {
-  return { refresh, ...useCancellation(refresh) }
+  const store = useNotices()
+
+  return { refresh, store, ...useCancellation(refresh, store) }
+}
+
+/** The message the last outcome produced, which is the newest one because outcomes are appended. */
+function latest(store: ReturnType<typeof useNotices>): Notice | undefined {
+  return store.messages.value.at(-1)
 }
 
 describe('useCancellation', () => {
@@ -76,24 +87,28 @@ describe('useCancellation', () => {
 
   it('cancels the clicked booking and refreshes the schedule on success', async () => {
     const fetch = stubFetch(async () => respondWith(204))
-    const { cancel, feedback, cancellingIds, refresh } = cancellationOver()
+    const { cancel, store, cancellingIds, refresh } = cancellationOver()
 
     await cancel(booking)
 
     expect(fetch.deletes()).toHaveLength(1)
     expect(fetch.deletes()[0]?.url).toBe('/api/bookings/7')
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(feedback.value).toEqual({
-      tone: 'success',
-      text: 'Cancelled the 10:00–11:00 UTC Room A booking for Ada Lovelace.',
-    })
+    expect(store.messages.value).toEqual([
+      {
+        id: expect.any(Number),
+        tone: 'success',
+        source: 'cancelled',
+        text: 'Cancelled the 10:00–11:00 UTC Room A booking for Ada Lovelace.',
+      },
+    ])
     expect(cancellingIds.value).toEqual([])
   })
 
   it('sends one request for a repeated click on a booking whose cancel is in flight', async () => {
     const response = deferred<StubResponse>()
     const fetch = stubFetch(() => response.promise)
-    const { cancel, feedback, cancellingIds, refresh } = cancellationOver()
+    const { cancel, store, cancellingIds, refresh } = cancellationOver()
 
     const first = cancel(booking)
     // The second click happens while the first request is still unanswered. It must add no request and no
@@ -109,7 +124,7 @@ describe('useCancellation', () => {
     expect(fetch.deletes()).toHaveLength(1)
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(cancellingIds.value).toEqual([])
-    expect(feedback.value?.tone).toBe('success')
+    expect(latest(store)?.tone).toBe('success')
   })
 
   it('cancels a different booking while one request is in flight', async () => {
@@ -137,6 +152,38 @@ describe('useCancellation', () => {
     expect(cancellingIds.value).toEqual([])
   })
 
+  it('keeps both outcomes when two cancellations overlap', async () => {
+    // Two requests are in flight at once and finish out of order. The single-slot feedback of the first
+    // version dropped the earlier message; a list keeps both, so neither outcome goes unreported.
+    const responses = new Map<number, Deferred<StubResponse>>([
+      [7, deferred<StubResponse>()],
+      [8, deferred<StubResponse>()],
+    ])
+    stubFetch((url) => {
+      const id = Number(url.split('/').at(-1))
+
+      return responses.get(id)?.promise ?? Promise.resolve(respondWith(204))
+    })
+    const { cancel, store } = cancellationOver()
+
+    const first = cancel(booking)
+    const second = cancel(otherBooking)
+
+    responses.get(7)?.resolve(respondWith(204))
+    await first
+    expect(store.messages.value.map((notice) => notice.text)).toEqual([
+      'Cancelled the 10:00–11:00 UTC Room A booking for Ada Lovelace.',
+    ])
+
+    responses.get(8)?.resolve(respondWith(204))
+    await second
+    expect(store.messages.value.map((notice) => notice.text)).toEqual([
+      'Cancelled the 10:00–11:00 UTC Room A booking for Ada Lovelace.',
+      'Cancelled the 09:00–10:00 UTC Room B booking for Grace Hopper.',
+    ])
+    expect(store.messages.value.map((notice) => notice.tone)).toEqual(['success', 'success'])
+  })
+
   it('reports an already-cancelled booking and refreshes the stale schedule', async () => {
     const fetch = stubFetch(async () =>
       respondWith(409, {
@@ -146,17 +193,17 @@ describe('useCancellation', () => {
         code: 'already_cancelled',
       }),
     )
-    const { cancel, feedback, refresh } = cancellationOver()
+    const { cancel, store, refresh } = cancellationOver()
 
     await cancel(booking)
 
     expect(fetch.deletes()).toHaveLength(1)
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(feedback.value?.tone).toBe('failure')
-    expect(feedback.value?.text).toContain('The schedule was out of date')
-    expect(feedback.value?.text).toContain('was already cancelled')
-    expect(feedback.value?.text).toContain('10:00–11:00 UTC Room A booking for Ada Lovelace')
-    expect(feedback.value?.text).toContain('has been refreshed')
+    expect(latest(store)?.tone).toBe('failure')
+    expect(latest(store)?.text).toContain('The schedule was out of date')
+    expect(latest(store)?.text).toContain('was already cancelled')
+    expect(latest(store)?.text).toContain('10:00–11:00 UTC Room A booking for Ada Lovelace')
+    expect(latest(store)?.text).toContain('has been refreshed')
   })
 
   it('reports a booking that no longer exists and refreshes the stale schedule', async () => {
@@ -168,15 +215,15 @@ describe('useCancellation', () => {
         code: 'booking_not_found',
       }),
     )
-    const { cancel, feedback, refresh } = cancellationOver()
+    const { cancel, store, refresh } = cancellationOver()
 
     await cancel(booking)
 
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(feedback.value?.tone).toBe('failure')
-    expect(feedback.value?.text).toContain('no longer exists')
-    expect(feedback.value?.text).toContain('10:00–11:00 UTC Room A booking for Ada Lovelace')
-    expect(feedback.value?.text).toContain('has been refreshed')
+    expect(latest(store)?.tone).toBe('failure')
+    expect(latest(store)?.text).toContain('no longer exists')
+    expect(latest(store)?.text).toContain('10:00–11:00 UTC Room A booking for Ada Lovelace')
+    expect(latest(store)?.text).toContain('has been refreshed')
   })
 
   it('reports a busy database with the server message and refreshes anyway', async () => {
@@ -189,14 +236,14 @@ describe('useCancellation', () => {
         code: 'database_busy',
       }),
     )
-    const { cancel, feedback, refresh } = cancellationOver()
+    const { cancel, store, refresh } = cancellationOver()
 
     await cancel(booking)
 
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(feedback.value?.tone).toBe('failure')
-    expect(feedback.value?.text).toContain('Could not cancel')
-    expect(feedback.value?.text).toContain('retry the request')
+    expect(latest(store)?.tone).toBe('failure')
+    expect(latest(store)?.text).toContain('Could not cancel')
+    expect(latest(store)?.text).toContain('retry the request')
   })
 
   it('reports a request that never reached the server and still refreshes', async () => {
@@ -206,30 +253,48 @@ describe('useCancellation', () => {
         throw new TypeError('Failed to fetch')
       }),
     )
-    const { cancel, feedback, refresh } = cancellationOver()
+    const { cancel, store, refresh } = cancellationOver()
 
     await cancel(booking)
 
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(feedback.value?.tone).toBe('failure')
-    expect(feedback.value?.text).toContain('Could not cancel')
-    expect(feedback.value?.text).toContain('Check that the application is running')
+    expect(latest(store)?.tone).toBe('failure')
+    expect(latest(store)?.text).toContain('Could not cancel')
+    expect(latest(store)?.text).toContain('Check that the application is running')
   })
 
   it('clears the previous outcome when the next cancellation starts', async () => {
     const response = deferred<StubResponse>()
     let second = false
     stubFetch(() => (second ? response.promise : Promise.resolve(respondWith(204))))
-    const { cancel, feedback } = cancellationOver()
+    const { cancel, store } = cancellationOver()
 
     await cancel(booking)
-    expect(feedback.value?.tone).toBe('success')
+    expect(latest(store)?.tone).toBe('success')
 
     second = true
     const next = cancel(otherBooking)
-    expect(feedback.value).toBeNull()
+    expect(store.messages.value).toEqual([])
 
     response.resolve(respondWith(204))
     await next
+  })
+
+  it('leaves the message about a created booking alone when a cancellation starts', async () => {
+    const response = deferred<StubResponse>()
+    stubFetch(() => response.promise)
+    const { cancel, store } = cancellationOver()
+
+    store.push('success', 'created', 'Created the 09:00–10:00 UTC Room B booking for Grace Hopper.')
+    const pending = cancel(booking)
+
+    // The new attempt replaces the cancellations' earlier outcome, not the booking the form just made.
+    expect(store.messages.value).toHaveLength(1)
+    expect(store.messages.value[0]?.source).toBe('created')
+
+    response.resolve(respondWith(204))
+    await pending
+
+    expect(store.messages.value.map((notice) => notice.source)).toEqual(['created', 'cancelled'])
   })
 })

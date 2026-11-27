@@ -406,4 +406,106 @@ describe('BookingForm', () => {
     expect(wrapper.get<HTMLSelectElement>('#booking-room').element.value).toBe('1')
     expect(wrapper.get('[data-testid="form-success"]').text()).toContain('Booking created.')
   })
+
+  it('hands the created booking to the screen so it can be announced in full', async () => {
+    stubFetch(async () => respondWith(201, createdBooking))
+
+    const wrapper = mountForm()
+    await fill(wrapper, { room: 1 })
+    await submit(wrapper)
+
+    // The form owns the request, the screen owns the message: the event carries the booking, not a sentence.
+    expect(wrapper.emitted('created')).toEqual([[createdBooking]])
+  })
+
+  it('shows that the rooms are still loading instead of claiming none exist', async () => {
+    const wrapper = mount(BookingForm, { props: { day, rooms: [], loading: true } })
+
+    const select = wrapper.get<HTMLSelectElement>('#booking-room')
+    expect(select.findAll('option').map((option) => option.text())).toEqual(['Loading rooms…'])
+
+    // The first answer replaces the placeholder with the rooms it brought.
+    await wrapper.setProps({ rooms, loading: false })
+
+    expect(wrapper.get<HTMLSelectElement>('#booking-room').element.value).toBe('1')
+    expect(wrapper.get<HTMLSelectElement>('#booking-room').text()).not.toContain('Loading rooms…')
+  })
+
+  it('reports no rooms only once the load has answered and found none', () => {
+    const wrapper = mount(BookingForm, { props: { day, rooms: [], loading: false } })
+
+    expect(wrapper.get<HTMLSelectElement>('#booking-room').text()).toContain('No rooms available')
+  })
+
+  it('clears the previous explanation as soon as the user edits a field', async () => {
+    stubFetch(async () =>
+      respondWith(409, {
+        title: 'Room already booked.',
+        status: 409,
+        code: 'booking_conflict',
+        booking: {
+          id: 7,
+          roomId: 1,
+          roomName: 'Room A',
+          startAt: '2026-03-03T10:30:00Z',
+          endAt: '2026-03-03T11:30:00Z',
+        },
+      }),
+    )
+
+    const wrapper = mountForm()
+    await fill(wrapper)
+    await submit(wrapper)
+    expect(wrapper.find('[data-testid="form-conflict"]').exists()).toBe(true)
+
+    // The conflict described the values of the rejected attempt; the next edit answers it, so it goes without
+    // waiting for another submit.
+    await wrapper.get('#booking-end').setValue('11:30')
+
+    expect(wrapper.find('[data-testid="form-conflict"]').exists()).toBe(false)
+  })
+
+  it('clears field errors and the success text on the next edit', async () => {
+    stubFetch(async () => respondWith(201, createdBooking))
+
+    const wrapper = mountForm()
+    await fill(wrapper, { start: '11:00', end: '10:00' })
+    await submit(wrapper)
+    expect(wrapper.get('[data-testid="field-endAt"]').text()).toContain(
+      'The end time must be after the start time.',
+    )
+
+    await wrapper.get('#booking-end').setValue('12:00')
+    expect(wrapper.get('[data-testid="field-endAt"]').text()).not.toContain(
+      'The end time must be after the start time.',
+    )
+    expect(wrapper.get('[data-testid="field-errors-announcement"]').text()).toBe('')
+
+    await submit(wrapper)
+    expect(wrapper.get('[data-testid="form-success"]').text()).toContain('Booking created.')
+
+    await wrapper.get('#booking-booker-name').setValue('Grace Hopper')
+    expect(wrapper.find('[data-testid="form-success"]').exists()).toBe(false)
+  })
+
+  it('renders a spinner in the submit control only while the request is in flight', async () => {
+    const pending = deferred<StubResponse>()
+    stubFetch(() => pending.promise)
+
+    const wrapper = mountForm()
+    await fill(wrapper)
+
+    const idle = wrapper.get('[data-testid="booking-submit"] svg')
+    expect(idle.classes()).not.toContain('motion-safe:animate-spin')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const inFlight = wrapper.get('[data-testid="booking-submit"] svg')
+    expect(inFlight.classes()).toContain('motion-safe:animate-spin')
+    expect(inFlight.classes()).toContain('motion-reduce:animate-none')
+
+    pending.resolve(respondWith(201, createdBooking))
+    await flushPromises()
+  })
 })

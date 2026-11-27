@@ -25,6 +25,12 @@ export function useBookings() {
   const bookings = ref<Booking[]>([])
   const state = ref<ScheduleState>('loading')
   const error = ref<ApiError | null>(null)
+  /**
+   * Whether the listing for the day now on screen has arrived. The screen uses it to tell a load that has
+   * nothing to show yet — a first load, a retry after a failure, or a day change — from a refresh of the day
+   * it already holds, which keeps that day on screen while it is re-read.
+   */
+  const hasLoaded = ref(false)
 
   /**
    * Counts loads so a response that arrives after the user already moved on is dropped instead of overwriting
@@ -72,6 +78,7 @@ export function useBookings() {
 
       rooms.value = fetchedRooms
       bookings.value = fetchedBookings
+      hasLoaded.value = true
       state.value = 'ready'
     } catch (reason) {
       if (load !== latestLoad) {
@@ -85,6 +92,9 @@ export function useBookings() {
           ? reason
           : new ApiError({ status: NO_RESPONSE_STATUS, message: networkFailureMessage })
       bookings.value = []
+      // Nothing arrived, so a retry starts from a skeleton rather than from an empty schedule it cannot
+      // yet claim to be true.
+      hasLoaded.value = false
       state.value = 'error'
     }
   }
@@ -96,7 +106,17 @@ export function useBookings() {
       return
     }
 
+    if (value === day.value) {
+      // The day picked is the day on screen, so there is nothing to replace and nothing to re-read: a control
+      // that returns to the day already shown must not blank the schedule or flash the skeleton.
+      return
+    }
+
     day.value = value
+    // The previous day's rows describe a schedule the user just left, so they are dropped instead of being
+    // shown under the new day while its listing is in flight.
+    bookings.value = []
+    hasLoaded.value = false
 
     await load()
   }
@@ -109,6 +129,7 @@ export function useBookings() {
     bookings,
     state,
     error,
+    hasLoaded,
     bookingsOf,
     selectDay,
     refresh: load,

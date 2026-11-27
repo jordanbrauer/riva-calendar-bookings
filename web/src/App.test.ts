@@ -1,7 +1,10 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.vue'
 import type { Booking, Room } from './api'
+
+// A transient message schedules an expiry timer, so every mount is torn down with its test.
+enableAutoUnmount(afterEach)
 
 const rooms: Room[] = [
   { id: 1, name: 'Room A' },
@@ -156,6 +159,43 @@ describe('App', () => {
     expect(sectionOf(wrapper, 'Room B').text()).toContain('Grace Hopper')
   })
 
+  it('drops the previous day rows while the picked day is still loading', async () => {
+    const nextDay = deferred<StubResponse>()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        return requestedDay(url) === '2026-03-04'
+          ? nextDay.promise
+          : respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+      }),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Ada Lovelace')
+
+    await wrapper.get<HTMLInputElement>('input[type="date"]').setValue('2026-03-04')
+    await flushPromises()
+
+    // No row from the day just left is shown under the new day, and the skeleton says the day is still
+    // arriving instead of an empty schedule claiming it holds nothing.
+    expect(wrapper.text()).not.toContain('Ada Lovelace')
+    expect(wrapper.find('[data-testid="schedule-loading"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="room-empty"]').exists()).toBe(false)
+
+    // The rooms are already known, so a day change is not a moment to claim they are loading again.
+    expect(wrapper.get('#booking-room').text()).not.toContain('Loading rooms…')
+
+    nextDay.resolve(respondWith(200, [bookingOf(2, 2, 'Grace Hopper', 9, '2026-03-04')]))
+    await flushPromises()
+
+    expect(sectionOf(wrapper, 'Room B').text()).toContain('Grace Hopper')
+  })
+
   it('returns the view to today in UTC from the today control', async () => {
     const fetchMock = stubApi((day) =>
       day === '2026-03-03'
@@ -278,6 +318,7 @@ describe('App', () => {
   })
 
   it('reloads the schedule when the failed load is retried', async () => {
+    const retry = deferred<StubResponse>()
     let failing = true
     vi.stubGlobal(
       'fetch',
@@ -288,7 +329,7 @@ describe('App', () => {
 
         return failing
           ? respondWith(500, { title: 'Server error', detail: 'The day listing failed.' })
-          : respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+          : retry.promise
       }),
     )
 
@@ -300,7 +341,15 @@ describe('App', () => {
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()
 
+    // The retry has nothing for the day yet, so it shows the skeleton rather than an empty schedule.
+    expect(wrapper.find('[data-testid="schedule-loading"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="room-empty"]').exists()).toBe(false)
+
+    retry.resolve(respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)]))
+    await flushPromises()
+
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="schedule-loading"]').exists()).toBe(false)
     expect(sectionOf(wrapper, 'Room A').text()).toContain('Ada Lovelace')
   })
 
@@ -315,6 +364,164 @@ describe('App', () => {
 
     expect(wrapper.get('[role="status"]').text()).toContain('Loading the schedule')
     expect(wrapper.findAll('[data-testid="room"]')).toHaveLength(0)
+
+    // The loading treatment is its own shape: not the empty schedule, and not the failure alert.
+    const loading = wrapper.get('[data-testid="schedule-loading"]')
+    expect(loading.attributes('role')).toBe('status')
+    expect(wrapper.find('[data-testid="room-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('No rooms are available.')
+
+    // The form says the rooms are still on their way instead of claiming the server has none.
+    expect(wrapper.get('#booking-room').text()).toContain('Loading rooms…')
+    expect(wrapper.get('#booking-room').text()).not.toContain('No rooms available')
+  })
+
+  it('announces a refresh on screen without dropping the day already loaded', async () => {
+    const pending = deferred<StubResponse>()
+    let listings = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        if (init?.method === 'DELETE') {
+          return respondWith(204, null)
+        }
+
+        listings += 1
+
+        return listings === 1
+          ? respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+          : pending.promise
+      }),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(sectionOf(wrapper, 'Room A').text()).toContain('Ada Lovelace')
+
+    await wrapper.get('[data-testid="cancel-booking"]').trigger('click')
+    await flushPromises()
+
+    // The re-read after the cancel is still in flight: the rows stay up, marked busy, with a status of their own.
+    expect(wrapper.find('[data-testid="schedule-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="schedule-refreshing"]').attributes('role')).toBe('status')
+    expect(wrapper.get('[data-testid="room-grid"]').attributes('aria-busy')).toBe('true')
+    expect(sectionOf(wrapper, 'Room A').text()).toContain('Ada Lovelace')
+
+    pending.resolve(respondWith(200, []))
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="schedule-refreshing"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="room-grid"]').attributes('aria-busy')).toBe('false')
+    expect(sectionOf(wrapper, 'Room A').text()).toContain('No bookings for this day.')
+  })
+
+  it('announces a created booking in the transient message stack, which can be dismissed', async () => {
+    const created = bookingOf(9, 2, 'Katherine Johnson', 9)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        return init?.method === 'POST' ? respondWith(201, created) : respondWith(200, [])
+      }),
+    )
+
+    // Attached to the document so the focus assertion below observes the browser's real focus target.
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    await wrapper.get('#booking-booker-name').setValue('Katherine Johnson')
+    await wrapper.get('#booking-room').setValue('2')
+    await wrapper.get('#booking-start').setValue('09:00')
+    await wrapper.get('#booking-end').setValue('10:00')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const announcement = wrapper.get('[data-testid="created-success"]')
+    expect(announcement.attributes('role')).toBe('status')
+    expect(announcement.text()).toContain(
+      'Created the 09:00–10:00 UTC Room B booking for Katherine Johnson.',
+    )
+
+    // The form keeps its own inline text; the transient message is in addition to it.
+    expect(wrapper.get('[data-testid="form-success"]').text()).toContain('Booking created.')
+
+    await announcement.get('[data-testid="dismiss-notice"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="created-success"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="form-success"]').exists()).toBe(true)
+
+    // Dismissing removed the control that had focus, so focus lands on the screen it described instead of
+    // being dropped into the document body.
+    expect(document.activeElement).toBe(wrapper.get('main').element)
+  })
+
+  it('clears point-in-time messages when another UTC day is picked', async () => {
+    let active = [bookingOf(1, 1, 'Ada Lovelace', 10)]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        if (init?.method === 'DELETE') {
+          active = []
+
+          return respondWith(204, null)
+        }
+
+        return respondWith(200, active)
+      }),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="cancel-booking"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="cancel-success"]').exists()).toBe(true)
+
+    // Returning to the day already on screen changes nothing, so the message about it stays.
+    const todayButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Today (UTC)'))
+
+    if (!todayButton) {
+      throw new Error('no today control rendered')
+    }
+
+    await todayButton.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="cancel-success"]').exists()).toBe(true)
+
+    await wrapper.get('input[type="date"]').setValue('2026-03-04')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="cancel-success"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="notices"]').exists()).toBe(false)
+  })
+
+  it('lays the rooms out in one column on narrow screens and more on wide ones', async () => {
+    stubApi(() => [])
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    // Tailwind emits only the literal utilities it finds, so these names are the ones the built stylesheet
+    // carries: one column by default, two from the medium breakpoint and three from the extra-large one.
+    const grid = wrapper.get('[data-testid="room-grid"]')
+    expect(grid.classes()).toEqual(
+      expect.arrayContaining(['grid', 'grid-cols-1', 'md:grid-cols-2', 'xl:grid-cols-3']),
+    )
+    expect(wrapper.get('main').classes()).toContain('max-w-7xl')
   })
 
   it('cancels only the clicked booking, without confirming, and drops it after the refresh', async () => {
@@ -355,8 +562,8 @@ describe('App', () => {
     expect(roomA.text()).not.toContain('Grace Hopper')
     expect(roomA.findAll('[data-testid="booking"]')).toHaveLength(1)
 
-    // The success is announced from the live region the form already established, and the row is gone
-    // because the schedule was re-read rather than edited locally.
+    // The outcome arrives on the screen's transient channel, and the row is gone because the schedule was
+    // re-read rather than edited locally.
     const success = wrapper.get('[data-testid="cancel-success"]')
     expect(success.attributes('role')).toBe('status')
     expect(success.text()).toContain(
