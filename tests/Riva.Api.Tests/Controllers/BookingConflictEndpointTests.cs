@@ -44,8 +44,7 @@ public sealed class BookingConflictEndpointTests : IClassFixture<RivaApiFixture>
     public async Task Overlapping_booking_answers_409_and_persists_nothing(int startOffsetMinutes, int endOffsetMinutes)
     {
         var dayStart = NextDayStart();
-        var blocker = await CreateAsync(1, dayStart.AddHours(10), dayStart.AddHours(11));
-        Assert.Equal(HttpStatusCode.Created, blocker.StatusCode);
+        var blockerId = await CreateAndReadIdAsync(1, dayStart.AddHours(10), dayStart.AddHours(11));
 
         var response = await CreateAsync(
             1,
@@ -58,8 +57,14 @@ public sealed class BookingConflictEndpointTests : IClassFixture<RivaApiFixture>
         using var problem = await ReadJsonAsync(response);
         Assert.Equal("booking_conflict", problem.RootElement.GetProperty("code").GetString());
 
-        // Exactly the one row the accepted request stored: the rejected interval left no trace.
-        Assert.Equal(1, await CountStoredAsync(dayStart));
+        // The day holds exactly the row the accepted request persisted, unchanged: the refused interval left no
+        // trace, and the booking it collided with was not rewritten on the way to the refusal.
+        var stored = Assert.Single(await StoredBookingsAsync(dayStart));
+        Assert.Equal(blockerId, stored.Id);
+        Assert.Equal(1, stored.RoomId);
+        Assert.Equal(dayStart.AddHours(10), stored.StartAt);
+        Assert.Equal(dayStart.AddHours(11), stored.EndAt);
+        Assert.Null(stored.CancelledAt);
     }
 
     [Fact]
@@ -112,7 +117,14 @@ public sealed class BookingConflictEndpointTests : IClassFixture<RivaApiFixture>
         var response = await CreateAsync(1, secondStart, secondStart.AddHours(1));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        Assert.Equal(2, await CountStoredAsync(dayStart));
+
+        // Both intervals are on record exactly as they were sent, sharing the boundary rather than one of them
+        // absorbing or shifting the other.
+        var stored = await StoredBookingsAsync(dayStart);
+        Assert.Equal(
+            new[] { (firstStart, firstStart.AddHours(1)), (secondStart, secondStart.AddHours(1)) }
+                .OrderBy(interval => interval.Item1),
+            stored.Select(row => (row.StartAt, row.EndAt)).OrderBy(interval => interval.Item1));
     }
 
     [Fact]
@@ -127,7 +139,39 @@ public sealed class BookingConflictEndpointTests : IClassFixture<RivaApiFixture>
 
         Assert.Equal(HttpStatusCode.Created, roomOne.StatusCode);
         Assert.Equal(HttpStatusCode.Created, roomTwo.StatusCode);
-        Assert.Equal(2, await CountStoredAsync(dayStart));
+
+        // The rule is per room: one instant, two rows, one in each room, both stored as they were sent.
+        var stored = await StoredBookingsAsync(dayStart);
+        Assert.Equal(new[] { 1, 2 }, stored.Select(row => row.RoomId).Order());
+        Assert.All(stored, row => Assert.Equal((startAt, endAt), (row.StartAt, row.EndAt)));
+    }
+
+    /// <summary>
+    /// An unusable interval that also collides with a live booking is a 400 naming the field, not a 409 naming
+    /// the blocker: the request is validated before the overlap check runs, so a request the product rules
+    /// already reject never asks the database what the room holds.
+    /// </summary>
+    [Fact]
+    public async Task Validation_wins_over_the_conflict_check()
+    {
+        var dayStart = NextDayStart();
+        var blockerId = await CreateAndReadIdAsync(1, dayStart.AddHours(10), dayStart.AddHours(11));
+
+        // The interval sits inside the blocker and ends where it starts, so it is both a conflict and invalid.
+        var response = await CreateAsync(1, dayStart.AddMinutes(630), dayStart.AddMinutes(630));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+
+        using var problem = await ReadJsonAsync(response);
+        Assert.Equal("validation_failed", problem.RootElement.GetProperty("code").GetString());
+        Assert.Equal(
+            new[] { "endAt" },
+            problem.RootElement.GetProperty("errors").EnumerateObject().Select(property => property.Name));
+
+        var stored = Assert.Single(await StoredBookingsAsync(dayStart));
+        Assert.Equal(blockerId, stored.Id);
+        Assert.Null(stored.CancelledAt);
     }
 
     /// <summary>
@@ -260,6 +304,30 @@ public sealed class BookingConflictEndpointTests : IClassFixture<RivaApiFixture>
     }
 
     /// <summary>
+    /// The rows that start inside one day, read back through EF Core: an assertion about "what was persisted"
+    /// has to describe the database, not repeat what a response body claimed.
+    /// </summary>
+    private async Task<IReadOnlyList<StoredBooking>> StoredBookingsAsync(DateTime dayStart)
+    {
+        var dayEnd = dayStart.AddDays(1);
+
+        await using var context = _database.CreateDbContext();
+
+        return await context
+            .Bookings
+            .AsNoTracking()
+            .Where(booking => booking.StartAt >= dayStart && booking.StartAt < dayEnd)
+            .OrderBy(booking => booking.Id)
+            .Select(booking => new StoredBooking(
+                booking.Id,
+                booking.RoomId,
+                booking.StartAt,
+                booking.EndAt,
+                booking.CancelledAt))
+            .ToListAsync();
+    }
+
+    /// <summary>
     /// Writes one row straight through EF Core, for state the endpoint itself refuses to produce: a cancelled
     /// booking (RIVA-9 owns cancellation) or a second active booking that already overlaps the first.
     /// </summary>
@@ -280,4 +348,12 @@ public sealed class BookingConflictEndpointTests : IClassFixture<RivaApiFixture>
 
         return booking.Id;
     }
+
+    /// <summary>One booking row as the database holds it, for assertions about persisted intervals.</summary>
+    private sealed record StoredBooking(
+        int Id,
+        int RoomId,
+        DateTime StartAt,
+        DateTime EndAt,
+        DateTime? CancelledAt);
 }

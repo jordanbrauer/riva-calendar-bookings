@@ -419,6 +419,35 @@ public sealed class CreateBookingEndpointTests : IClassFixture<RivaApiFixture>
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Booking_on_the_last_representable_utc_day_is_accepted()
+    {
+        // The last day has no next midnight, so the day rule clamps its window instead of adding a day; without
+        // that clamp the request throws, and this is the only case that reaches it. The interval ends one second
+        // before the day does, because the wire format has no value beyond DateTime.MaxValue to offer.
+        var response = await PostAsync(new
+        {
+            bookerName = "Ada Lovelace",
+            roomId = 1,
+            startAt = "9999-12-31T22:00:00Z",
+            endAt = "9999-12-31T23:59:59Z",
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var created = document.RootElement;
+        Assert.Equal("9999-12-31T22:00:00Z", created.GetProperty("startAt").GetString());
+        Assert.Equal("9999-12-31T23:59:59Z", created.GetProperty("endAt").GetString());
+
+        var id = created.GetProperty("id").GetInt32();
+        await using var context = _database.CreateDbContext();
+        var stored = await context.Bookings.SingleAsync(booking => booking.Id == id);
+
+        Assert.Equal(new DateTime(9999, 12, 31, 22, 0, 0, DateTimeKind.Utc), stored.StartAt);
+        Assert.Equal(new DateTime(9999, 12, 31, 23, 59, 59, DateTimeKind.Utc), stored.EndAt);
+    }
+
     [Theory]
     [InlineData("2030-06-01T10:00:00")]
     [InlineData("2030-06-01 10:00:00Z")]

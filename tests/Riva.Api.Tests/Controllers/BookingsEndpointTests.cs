@@ -140,16 +140,34 @@ public sealed class BookingsEndpointTests : IClassFixture<RivaApiFixture>
         await AssertDateRejectedAsync(response);
     }
 
-    [Theory]
-    [InlineData("0001-01-01")]
-    [InlineData("9999-12-31")]
-    public async Task Extreme_dates_are_listed_rather_than_failing(string date)
+    [Fact]
+    public async Task The_first_representable_date_is_listed_rather_than_failing()
     {
-        // Both ends of DateOnly are parseable, so neither may fail: the last day has no next midnight.
-        var response = await _client.GetAsync($"/api/bookings?date={date}");
+        // Both ends of DateOnly are parseable, so neither may fail; nothing starts on the earliest day here.
+        var response = await _client.GetAsync("/api/bookings?date=0001-01-01");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("[]", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task The_last_representable_date_lists_the_booking_stored_on_it()
+    {
+        // The last day has no next midnight, so the action clamps the window instead of adding a day. A row on
+        // that day is what proves the clamped window still covers it: without the clamp the request throws, and a
+        // clamp that stopped short of the row would answer an empty list. The row sits at the start of the day
+        // because the bound itself is held as DateTime.MaxValue, whose conversion depends on the host zone (see
+        // the recorded defect on RIVA-15); a row later in the day would make this test host-dependent.
+        var dayStart = new DateOnly(9999, 12, 31).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var id = await AddBookingAsync(1, dayStart, dayStart.AddHours(1));
+
+        var booking = Assert.Single(await GetDayAsync(dayStart));
+
+        Assert.Equal(id, booking.Id);
+        Assert.Equal(1, booking.RoomId);
+        Assert.Equal("Room A", booking.RoomName);
+        Assert.Equal("9999-12-31T00:00:00Z", booking.StartAt);
+        Assert.Equal("9999-12-31T01:00:00Z", booking.EndAt);
     }
 
     [Fact]

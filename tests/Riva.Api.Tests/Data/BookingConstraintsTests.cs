@@ -21,6 +21,41 @@ public sealed class BookingConstraintsTests : IClassFixture<RivaApiFixture>, IDi
     private const int SqliteConstraintCheck = 275;
     private const int SqliteConstraintUnique = 2067;
 
+    /// <summary>
+    /// The Unicode White_Space property: the 25 code points <see cref="char.IsWhiteSpace" /> recognises and the
+    /// set <c>CK_Bookings_BookerName_NotBlank</c> has to spell out for SQLite's <c>char()</c>. It is written out
+    /// here as the specification the constraint is checked against, not as a sample of it — the theory below is
+    /// generated from every entry, so dropping one code point from the SQL makes its case fail.
+    /// </summary>
+    private static readonly int[] WhiteSpaceCodePoints =
+    [
+        0x0009, // CHARACTER TABULATION
+        0x000A, // LINE FEED
+        0x000B, // LINE TABULATION
+        0x000C, // FORM FEED
+        0x000D, // CARRIAGE RETURN
+        0x0020, // SPACE
+        0x0085, // NEXT LINE
+        0x00A0, // NO-BREAK SPACE
+        0x1680, // OGHAM SPACE MARK
+        0x2000, // EN QUAD
+        0x2001, // EM QUAD
+        0x2002, // EN SPACE
+        0x2003, // EM SPACE
+        0x2004, // THREE-PER-EM SPACE
+        0x2005, // FOUR-PER-EM SPACE
+        0x2006, // SIX-PER-EM SPACE
+        0x2007, // FIGURE SPACE
+        0x2008, // PUNCTUATION SPACE
+        0x2009, // THIN SPACE
+        0x200A, // HAIR SPACE
+        0x2028, // LINE SEPARATOR
+        0x2029, // PARAGRAPH SEPARATOR
+        0x202F, // NARROW NO-BREAK SPACE
+        0x205F, // MEDIUM MATHEMATICAL SPACE
+        0x3000, // IDEOGRAPHIC SPACE
+    ];
+
     private static int _roomSequence;
 
     private readonly RivaApiFixture _database;
@@ -75,17 +110,42 @@ public sealed class BookingConstraintsTests : IClassFixture<RivaApiFixture>, IDi
         Assert.Equal(1L, await CountBookingsAsync(room.Id));
     }
 
+    /// <summary>
+    /// One case per member of the Unicode White_Space property (plus the empty string and the mixed samples),
+    /// so the constraint is proven to cover the whole set rather than the code points a sample happened to name.
+    /// </summary>
+    public static TheoryData<string> WhitespaceCodePoints
+    {
+        get
+        {
+            var data = new TheoryData<string>();
+
+            foreach (var codePoint in WhiteSpaceCodePoints)
+            {
+                data.Add(char.ConvertFromUtf32(codePoint));
+            }
+
+            return data;
+        }
+    }
+
+    [Fact]
+    public void WhiteSpace_code_points_are_the_unicode_white_space_property()
+    {
+        // The data above is the yardstick every whitespace case is judged by, so it is pinned to the framework's
+        // own definition instead of being trusted as written: exactly the code points char.IsWhiteSpace reports.
+        var framework = Enumerable
+            .Range(0, char.MaxValue + 1)
+            .Where(value => char.IsWhiteSpace((char)value));
+
+        Assert.Equal(framework, WhiteSpaceCodePoints);
+    }
+
     [Theory]
     [InlineData("")]
-    [InlineData(" ")]
     [InlineData("   \t  ")]
     [InlineData("\r\n")]
-    [InlineData("\v")]
-    [InlineData("\f")]
-    [InlineData("\u0085")]
-    [InlineData("\u00a0")]
-    [InlineData("\u2028")]
-    [InlineData("\u3000")]
+    [MemberData(nameof(WhitespaceCodePoints))]
     public async Task Blank_booker_name_is_rejected(string bookerName)
     {
         var room = await AddRoomAsync();
