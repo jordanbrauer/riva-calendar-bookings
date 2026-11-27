@@ -14,41 +14,44 @@ For unattended runs, the `drive-backlog-run` skill (`.agents/skills/drive-backlo
 ## What this repo is
 
 ASP.NET Core (`net10.0`) app that serves a Vue 3 + TypeScript SPA. Razor renders only the page shell
-(`Views/Home/Index.cshtml` is the `#app` mount point); all browser data comes from `/api` endpoints. EF Core
-with SQLite is referenced but **no DbContext or domain model exists yet** — `/api/health` is the only endpoint,
-and it exists solely to prove the wiring.
+(`Views/Home/Index.cshtml` is the `#app` mount point); all browser data comes from the `/api` endpoints.
+EF Core + SQLite backs the booking API — migrations, three seeded rooms, `CHECK` constraints and a partial
+unique index — and the overlap rule is enforced under concurrency by serialising the check and the insert in
+one `BEGIN IMMEDIATE` transaction. The UI is a per-room schedule for one UTC day, with create and cancel.
 
-Current state is deliberately boilerplate. Do not add scaffolding for features that were not asked for.
+Keep it small on purpose: one screen, three rooms, no auth, no deployment. Do not add scaffolding for
+features that were not asked for.
 
 ## Commands
 
-`dotnet` is installed via Microsoft's script at `~/.dotnet` and is **not** on `PATH` in non-interactive
-shells. Prefix commands:
+Use the Makefile. It wraps every build, test and format command, and it adds `~/.dotnet` to `PATH` itself, so
+`dotnet` does not have to be exported first.
+
+| Task | Command |
+| --- | --- |
+| Install deps and local tools | `make setup` |
+| Build the solution / the SPA | `make build` / `make build-web` |
+| Backend tests | `make test-backend` |
+| Frontend type check and tests | `make test-frontend` |
+| Backend then frontend | `make test` |
+| The full gate CI runs | `make check` |
+| Apply both formatters | `make format` |
+| Verify formatting only | `make format-check` |
+| Run app (port 5080) | `make run` (builds the SPA first) |
+| API + Vite HMR (5173, proxies `/api`) | `make dev` |
+| Remove generated output | `make clean` |
+
+`make` with no target lists the same things. Anything the Makefile does not wrap — a single test filter,
+`dotnet ef`, `dotnet add package` — still needs the PATH prefix, because the SDK lives at `~/.dotnet` and is
+not on `PATH` in non-interactive shells:
 
 ```bash
 export DOTNET_ROOT="$HOME/.dotnet"
 export PATH="$DOTNET_ROOT:$DOTNET_ROOT/tools:$PATH"
 ```
 
-| Task | Command |
-| --- | --- |
-| Build everything | `dotnet build Riva.slnx` |
-| Backend tests | `dotnet test Riva.slnx` |
-| Restore local tools | `dotnet tool restore` (pins dotnet-ef in `dotnet-tools.json`) |
-| Frontend deps | `cd web && npm install` |
-| Frontend typecheck | `cd web && npm run typecheck` |
-| Frontend tests | `cd web && npm test` |
-| Format C# | `dotnet format Riva.slnx` (fixes; reads `.editorconfig`) |
-| Format/lint the SPA | `cd web && npm run format` (Biome; fixes, includes Tailwind class sorting) |
-| Verify formatting (what CI runs) | `dotnet format Riva.slnx --verify-no-changes --no-restore` and `cd web && npm run format:check` |
-| Build SPA into wwwroot | `cd web && npm run build` |
-| Run app (port 5080) | `dotnet run --project src/Riva.Api` |
-| Dev with HMR (port 5173, proxies `/api`) | `cd web && npm run dev` |
-
-Before reporting work as done, run: `dotnet build Riva.slnx`, `dotnet test Riva.slnx`, `cd web && npm run
-typecheck && npm test`, and both formatting gates (`dotnet format Riva.slnx --verify-no-changes
---no-restore`, `cd web && npm run format:check`). If you touched Vite config or the Razor shell, also
-`npm run build` and curl `/`, `/api/health`, and `/assets/index.js` against a running app.
+Before reporting work as done, run `make check`. If you touched the Vite config, the Razor shell or the built
+assets, also `make run` and curl `/`, `/api/health`, and `/assets/index.js` against the running app.
 
 ## Layout
 
@@ -56,11 +59,17 @@ typecheck && npm test`, and both formatting gates (`dotnet format Riva.slnx --ve
 Riva.slnx                 solution (XML .slnx format)
 global.json               SDK pin: 10.0.100, rollForward latestFeature
 dotnet-tools.json         local tool manifest (dotnet-ef 10.0.15)
+Makefile                  task runner: setup, build, run, dev, test, check, format, clean
+.agents/skills/           ship-backlog-task and drive-backlog-run workflows
 src/Riva.Api/             web SDK project, namespaces Riva.Api.*
-  Controllers/            [ApiController] classes + HomeController for the shell
+  Controllers/            API controllers + HomeController for the shell
+  Contracts/              request and response records
+  Validation/             create-booking validation
+  Data/                   DbContext, configuration, UTC converter, busy-timeout interceptor
+  Migrations/             InitialCreate: schema, constraints, partial unique index, room seed
   Views/                  _Layout.cshtml, _ViewStart, _ViewImports, Home/Index.cshtml
   wwwroot/                generated by Vite; only .gitkeep is tracked
-tests/Riva.Api.Tests/     xUnit + WebApplicationFactory<Program>
+tests/Riva.Api.Tests/     xUnit + WebApplicationFactory<Program>; per-class temp SQLite fixture
 web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
 ```
 
@@ -105,6 +114,8 @@ web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
   throw at startup. `rm -rf src/Riva.Api/obj` fixes it.
 - Vite builds with fixed filenames (`assets/index.js`, `assets/index.css`); `_Layout.cshtml` references them
   directly. If you change entry names, update the layout.
+- `dotnet run` alone serves whatever is already in `wwwroot`; it does not build the SPA. Use `make run`, or
+  the shell loads with 404 assets.
 - Tailwind only emits the utilities it finds in the sources, so a class that exists in a string at runtime
   (built via concatenation) will not be generated. Write full class names in templates.
 - Do not run `git commit` unless explicitly asked.
@@ -114,7 +125,8 @@ web/                      Vue 3 + TS + Vite; builds to ../src/Riva.Api/wwwroot
 - NuGet: `dotnet add src/Riva.Api package <Id> --version <x.y.z>` (keep versions aligned with the
   `net10.0` runtime, currently EF Core `10.0.15`).
 - npm: `cd web && npm install <pkg>` (`-D` for dev-only); the lockfile is committed.
-- EF migrations (only once a DbContext exists): `dotnet ef migrations add <Name> --project src/Riva.Api`.
+- EF migrations: `dotnet ef migrations add <Name> --project src/Riva.Api` (`InitialCreate` already exists;
+  the Makefile does not wrap this).
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.55.3 -->
