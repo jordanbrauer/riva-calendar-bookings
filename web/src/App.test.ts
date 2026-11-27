@@ -1,41 +1,260 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.vue'
+import type { Booking, Room } from './api'
+
+const rooms: Room[] = [
+  { id: 1, name: 'Room A' },
+  { id: 2, name: 'Room B' },
+  { id: 3, name: 'Room C' },
+]
+
+function bookingOf(
+  id: number,
+  roomId: number,
+  bookerName: string,
+  startHour: number,
+  day = '2026-03-03',
+): Booking {
+  const room = rooms.find((candidate) => candidate.id === roomId)?.name ?? 'Room A'
+  const start = `${String(startHour).padStart(2, '0')}:00:00`
+  const end = `${String(startHour + 1).padStart(2, '0')}:00:00`
+
+  return {
+    id,
+    roomId,
+    roomName: room,
+    bookerName,
+    startAt: `${day}T${start}Z`,
+    endAt: `${day}T${end}Z`,
+  }
+}
+
+interface StubResponse {
+  ok: boolean
+  status: number
+  json: () => Promise<unknown>
+}
+
+function respondWith(status: number, body: unknown): StubResponse {
+  return { ok: status >= 200 && status < 300, status, json: async () => body }
+}
+
+/** Reads the requested day from the day-listing call, so a test can prove which day was fetched. */
+function requestedDay(url: string): string | null {
+  return new URL(url, 'http://localhost').searchParams.get('date')
+}
+
+/**
+ * Stubs the two schedule requests. `bookingsFor` receives the requested UTC day, which is how a test proves
+ * the day control reaches the API and that a day change replaces the rows on screen. `roomList` overrides
+ * the rooms the server returns.
+ */
+function stubApi(bookingsFor: (day: string | null) => unknown, roomList: Room[] = rooms) {
+  const fetchMock = vi.fn(async (url: string) =>
+    url === '/api/rooms'
+      ? respondWith(200, roomList)
+      : respondWith(200, bookingsFor(requestedDay(url))),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+
+  return fetchMock
+}
+
+/** The section rendered for one room, found by its heading. */
+function sectionOf(wrapper: ReturnType<typeof mount>, roomName: string) {
+  const section = wrapper.findAll('[data-testid="room"]').find((candidate) => {
+    return candidate.get('h2').text() === roomName
+  })
+
+  if (!section) {
+    throw new Error(`no section rendered for ${roomName}`)
+  }
+
+  return section
+}
 
 describe('App', () => {
+  beforeEach(() => {
+    // Only Date is faked, so the promise-based awaits in the tests still use real timers. The instant's UTC
+    // date is 2026-03-03 while its date in a negative-offset zone is still 2026-03-02, so the day assertions
+    // below distinguish a UTC default from a local one wherever the suite runs.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-03-03T04:30:00Z'))
+  })
+
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
-  it('renders the API status returned by /api/health', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ status: 'ok' }),
-      }),
-    )
+  it("renders every room as its own section holding that day's bookings in UTC", async () => {
+    stubApi(() => [
+      bookingOf(1, 1, 'Ada Lovelace', 10),
+      bookingOf(2, 1, 'Grace Hopper', 11),
+      bookingOf(3, 3, 'Alan Turing', 14),
+    ])
 
     const wrapper = mount(App)
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="api-status"]').text()).toBe('ok')
+    expect(wrapper.findAll('[data-testid="room"]')).toHaveLength(rooms.length)
+
+    const roomA = sectionOf(wrapper, 'Room A')
+    expect(roomA.findAll('[data-testid="booking"]')).toHaveLength(2)
+    expect(roomA.text()).toContain('10:00–11:00 UTC')
+    expect(roomA.text()).toContain('Ada Lovelace')
+    expect(roomA.text()).toContain('11:00–12:00 UTC')
+    expect(roomA.text()).toContain('Grace Hopper')
+
+    const roomC = sectionOf(wrapper, 'Room C')
+    expect(roomC.get('[data-testid="booking"]').text()).toContain('14:00–15:00 UTC')
+    expect(roomC.text()).toContain('Alan Turing')
   })
 
-  it('renders an icon sized with Tailwind utilities', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ status: 'ok' }),
-      }),
+  it('defaults the day control to today in UTC and fetches that day', async () => {
+    const fetchMock = stubApi(() => [])
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2026-03-03')
+    expect(fetchMock.mock.calls.map(([url]) => requestedDay(url as string))).toContain('2026-03-03')
+  })
+
+  it('refetches the picked day and replaces the previous day bookings', async () => {
+    const fetchMock = stubApi((day) =>
+      day === '2026-03-04'
+        ? [bookingOf(2, 2, 'Grace Hopper', 9, '2026-03-04')]
+        : [bookingOf(1, 1, 'Ada Lovelace', 10)],
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Ada Lovelace')
+
+    await wrapper.get<HTMLInputElement>('input[type="date"]').setValue('2026-03-04')
+    await flushPromises()
+
+    expect(fetchMock.mock.calls.map(([url]) => requestedDay(url as string))).toContain('2026-03-04')
+    expect(wrapper.text()).not.toContain('Ada Lovelace')
+    expect(sectionOf(wrapper, 'Room B').text()).toContain('Grace Hopper')
+  })
+
+  it('returns the view to today in UTC from the today control', async () => {
+    const fetchMock = stubApi((day) =>
+      day === '2026-03-03'
+        ? [bookingOf(1, 1, 'Ada Lovelace', 10)]
+        : [bookingOf(2, 2, 'Grace Hopper', 9)],
     )
 
     const wrapper = mount(App)
     await flushPromises()
 
-    const icon = wrapper.get('svg')
-    expect(icon.attributes('aria-hidden')).toBe('true')
-    expect(icon.classes()).toContain('size-5')
+    await wrapper.get<HTMLInputElement>('input[type="date"]').setValue('2026-02-20')
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2026-02-20')
+    expect(wrapper.text()).toContain('Grace Hopper')
+
+    const todayButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Today (UTC)'))
+
+    if (!todayButton) {
+      throw new Error('no today control rendered')
+    }
+
+    await todayButton.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2026-03-03')
+    expect(fetchMock.mock.calls.map(([url]) => requestedDay(url as string))).toContain('2026-03-03')
+    expect(wrapper.text()).toContain('Ada Lovelace')
+    expect(wrapper.text()).not.toContain('Grace Hopper')
+  })
+
+  it('shows a distinct empty state for a room with no bookings', async () => {
+    stubApi(() => [bookingOf(1, 1, 'Ada Lovelace', 10)])
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const roomB = sectionOf(wrapper, 'Room B')
+    expect(roomB.get('[data-testid="room-empty"]').text()).toContain('No bookings for this day.')
+    expect(roomB.findAll('[data-testid="booking"]')).toHaveLength(0)
+
+    const roomA = sectionOf(wrapper, 'Room A')
+    expect(roomA.find('[data-testid="room-empty"]').exists()).toBe(false)
+    expect(roomA.findAll('[data-testid="booking"]')).toHaveLength(1)
+  })
+
+  it('shows a fallback instead of a blank page when no rooms exist', async () => {
+    stubApi(() => [], [])
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('No rooms are available.')
+    expect(wrapper.findAll('[data-testid="room"]')).toHaveLength(0)
+  })
+
+  it('shows the error instead of an empty schedule when the day fails to load', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/rooms'
+          ? respondWith(200, rooms)
+          : respondWith(500, { title: 'Server error', detail: 'The day listing failed.' }),
+      ),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('The schedule could not be loaded.')
+    expect(alert.text()).toContain('The day listing failed.')
+    expect(wrapper.findAll('[data-testid="room"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('No bookings for this day.')
+  })
+
+  it('reloads the schedule when the failed load is retried', async () => {
+    let failing = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/rooms') {
+          return respondWith(200, rooms)
+        }
+
+        return failing
+          ? respondWith(500, { title: 'Server error', detail: 'The day listing failed.' })
+          : respondWith(200, [bookingOf(1, 1, 'Ada Lovelace', 10)])
+      }),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+
+    failing = false
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(sectionOf(wrapper, 'Room A').text()).toContain('Ada Lovelace')
+  })
+
+  it('shows a loading state while the request is in flight', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<StubResponse>(() => {})),
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('Loading the schedule')
+    expect(wrapper.findAll('[data-testid="room"]')).toHaveLength(0)
   })
 })
