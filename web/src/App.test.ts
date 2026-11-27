@@ -173,6 +173,50 @@ describe('App', () => {
     expect(wrapper.text()).not.toContain('Grace Hopper')
   })
 
+  it('shows a booking created on the selected day in the refreshed schedule and clears the form', async () => {
+    const created = bookingOf(9, 2, 'Katherine Johnson', 9, '2026-03-05')
+    let createdYet = false
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        createdYet = true
+
+        return respondWith(201, created)
+      }
+
+      return url === '/api/rooms'
+        ? respondWith(200, rooms)
+        : respondWith(200, createdYet && requestedDay(url) === '2026-03-05' ? [created] : [])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.get<HTMLInputElement>('input[type="date"]').setValue('2026-03-05')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="booking-form"]').text()).toContain('2026-03-05')
+
+    await wrapper.get('#booking-booker-name').setValue('Katherine Johnson')
+    await wrapper.get('#booking-room').setValue('2')
+    await wrapper.get('#booking-start').setValue('09:00')
+    await wrapper.get('#booking-end').setValue('10:00')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(post?.[0]).toBe('/api/bookings')
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      bookerName: 'Katherine Johnson',
+      roomId: 2,
+      startAt: '2026-03-05T09:00:00Z',
+      endAt: '2026-03-05T10:00:00Z',
+    })
+
+    expect(wrapper.get<HTMLInputElement>('#booking-booker-name').element.value).toBe('')
+    expect(sectionOf(wrapper, 'Room B').text()).toContain('09:00–10:00 UTC')
+    expect(sectionOf(wrapper, 'Room B').text()).toContain('Katherine Johnson')
+  })
+
   it('shows a distinct empty state for a room with no bookings', async () => {
     stubApi(() => [bookingOf(1, 1, 'Ada Lovelace', 10)])
 

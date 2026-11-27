@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import BookingForm from './components/BookingForm.vue'
 import DayPicker from './components/DayPicker.vue'
 import RoomCard from './components/RoomCard.vue'
 import { useBookings } from './useBookings'
@@ -18,6 +19,8 @@ const { day, rooms, state, error, bookingsOf, selectDay, refresh } = useBookings
       </div>
       <DayPicker :model-value="day" @update:model-value="selectDay" />
     </header>
+
+    <BookingForm :day="day" :rooms="rooms" @created="refresh" />
 
     <p v-if="state === 'loading'" role="status" class="text-sm text-slate-600 dark:text-slate-400">
       Loading the schedule…

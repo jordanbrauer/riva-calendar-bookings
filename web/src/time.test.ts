@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { formatUtcTime, todayUtc } from './time'
+import { composeUtcInstant, formatUtcTime, todayUtc } from './time'
 
 /**
  * A `Date` whose local calendar and clock components disagree with its UTC instant. A helper that reads the
@@ -80,5 +80,34 @@ describe('formatUtcTime', () => {
 
   it('returns an unparseable instant unchanged instead of throwing', () => {
     expect(formatUtcTime('not-an-instant')).toBe('not-an-instant')
+  })
+})
+
+describe('composeUtcInstant', () => {
+  it('composes the selected day and clock time into a UTC instant', () => {
+    expect(composeUtcInstant('2026-03-03', '09:05')).toBe('2026-03-03T09:05:00Z')
+    expect(composeUtcInstant('2026-12-31', '00:00')).toBe('2026-12-31T00:00:00Z')
+    expect(composeUtcInstant('2026-12-31', '23:59')).toBe('2026-12-31T23:59:00Z')
+  })
+
+  it('accepts the whole-minute form a stepped time input may report', () => {
+    expect(composeUtcInstant('2026-03-03', '09:05:00')).toBe('2026-03-03T09:05:00Z')
+  })
+
+  it('refuses a clock time finer than a minute instead of truncating it', () => {
+    expect(composeUtcInstant('2026-03-03', '09:05:30')).toBeNull()
+    expect(composeUtcInstant('2026-03-03', '09:05:00.123')).toBeNull()
+  })
+
+  it('refuses a value that is not an HH:mm clock time', () => {
+    for (const time of ['', '9:05', '24:00', '09:60', '09', '09:5', 'noon', ' 09:05']) {
+      expect(composeUtcInstant('2026-03-03', time)).toBeNull()
+    }
+  })
+
+  it('refuses a value that is not a yyyy-MM-dd day', () => {
+    for (const day of ['', '2026-3-3', '03/03/2026', '2026-03-03T00:00:00Z']) {
+      expect(composeUtcInstant(day, '09:05')).toBeNull()
+    }
   })
 })
