@@ -8,48 +8,40 @@ using Xunit;
 namespace Riva.Api.Tests.Data;
 
 /// <summary>
-/// Exercises the EF Core model against a real SQLite engine. Schema creation uses <c>EnsureCreated</c> from
-/// the same model the <c>InitialCreate</c> migration was scaffolded from, so the assertions stay about the
-/// model and the constraints it produces; RIVA-4 replaces this with the migrated temp-file fixture.
+/// Exercises the EF Core model through the migrated database the fixture creates, so every assertion runs
+/// against the schema production uses rather than one <c>EnsureCreated</c> invented. The class shares that
+/// database with its own tests, so each test creates a uniquely named room and asserts on the rows it wrote;
+/// the three rooms the migration seeds are only ever read.
 /// </summary>
-public sealed class BookingDbContextTests : IDisposable
+public sealed class BookingDbContextTests : IClassFixture<RivaApiFixture>
 {
-    private readonly SqliteConnection _connection;
-    private readonly DbContextOptions<BookingDbContext> _options;
+    private static int _roomSequence;
 
-    public BookingDbContextTests()
+    private readonly RivaApiFixture _database;
+
+    public BookingDbContextTests(RivaApiFixture database)
     {
-        _connection = new SqliteConnection("Data Source=:memory:");
-        _connection.Open();
-        _options = new DbContextOptionsBuilder<BookingDbContext>()
-            .UseSqlite(_connection)
-            .Options;
-
-        using var context = CreateContext();
-        context.Database.EnsureCreated();
-
-        // HasData seeds the three production rooms; these tests own their rows, so start from empty.
-        context.Rooms.ExecuteDelete();
-    }
-
-    public void Dispose()
-    {
-        _connection.Dispose();
+        _database = database;
     }
 
     [Fact]
     public async Task Room_persists_its_identity_and_display_name()
     {
+        var names = new[] { NextRoomName(), NextRoomName() };
+
         await using (var context = CreateContext())
         {
-            context.Rooms.AddRange(new Room { Name = "Room A" }, new Room { Name = "Room B" });
+            context.Rooms.AddRange(names.Select(name => new Room { Name = name }));
             await context.SaveChangesAsync();
         }
 
         await using var reader = CreateContext();
-        var rooms = await reader.Rooms.OrderBy(room => room.Id).ToListAsync();
+        var rooms = await reader
+            .Rooms.Where(room => names.Contains(room.Name))
+            .OrderBy(room => room.Id)
+            .ToListAsync();
 
-        Assert.Equal(new[] { "Room A", "Room B" }, rooms.Select(room => room.Name));
+        Assert.Equal(names, rooms.Select(room => room.Name));
         Assert.All(rooms, room => Assert.True(room.Id > 0));
         Assert.NotEqual(rooms[0].Id, rooms[1].Id);
     }
@@ -57,14 +49,16 @@ public sealed class BookingDbContextTests : IDisposable
     [Fact]
     public async Task Duplicate_room_name_is_rejected_by_the_unique_index()
     {
+        var name = NextRoomName();
+
         await using (var context = CreateContext())
         {
-            context.Rooms.Add(new Room { Name = "Room A" });
+            context.Rooms.Add(new Room { Name = name });
             await context.SaveChangesAsync();
         }
 
         await using var duplicate = CreateContext();
-        duplicate.Rooms.Add(new Room { Name = "Room A" });
+        duplicate.Rooms.Add(new Room { Name = name });
 
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => duplicate.SaveChangesAsync());
 
@@ -74,41 +68,42 @@ public sealed class BookingDbContextTests : IDisposable
     [Fact]
     public async Task Booking_persists_every_field_and_its_room_reference()
     {
-        var room = await AddRoomAsync("Room A");
+        var room = await AddRoomAsync();
         var startAt = new DateTime(2026, 3, 2, 9, 0, 0, DateTimeKind.Utc);
         var endAt = startAt.AddHours(1);
         var createdAt = new DateTime(2026, 3, 1, 16, 30, 15, DateTimeKind.Utc).AddTicks(1234567);
+        var booking = new Booking
+        {
+            RoomId = room.Id,
+            BookerName = "Ada Lovelace",
+            StartAt = startAt,
+            EndAt = endAt,
+            CreatedAt = createdAt,
+        };
 
         await using (var context = CreateContext())
         {
-            context.Bookings.Add(new Booking
-            {
-                RoomId = room.Id,
-                BookerName = "Ada Lovelace",
-                StartAt = startAt,
-                EndAt = endAt,
-                CreatedAt = createdAt,
-            });
+            context.Bookings.Add(booking);
             await context.SaveChangesAsync();
         }
 
         await using var reader = CreateContext();
-        var booking = await reader.Bookings.Include(entity => entity.Room).SingleAsync();
+        var stored = await reader.Bookings.Include(entity => entity.Room).SingleAsync(entity => entity.Id == booking.Id);
 
-        Assert.Equal(room.Id, booking.RoomId);
-        Assert.Equal("Room A", booking.Room.Name);
-        Assert.Equal("Ada Lovelace", booking.BookerName);
-        Assert.Equal(startAt, booking.StartAt);
-        Assert.Equal(DateTimeKind.Utc, booking.CreatedAt.Kind);
-        Assert.Equal(endAt, booking.EndAt);
-        Assert.Equal(createdAt, booking.CreatedAt);
-        Assert.Null(booking.CancelledAt);
+        Assert.Equal(room.Id, stored.RoomId);
+        Assert.Equal(room.Name, stored.Room.Name);
+        Assert.Equal("Ada Lovelace", stored.BookerName);
+        Assert.Equal(startAt, stored.StartAt);
+        Assert.Equal(DateTimeKind.Utc, stored.CreatedAt.Kind);
+        Assert.Equal(endAt, stored.EndAt);
+        Assert.Equal(createdAt, stored.CreatedAt);
+        Assert.Null(stored.CancelledAt);
     }
 
     [Fact]
     public async Task Start_and_end_round_trip_as_utc_text_without_offsets()
     {
-        var room = await AddRoomAsync("Room A");
+        var room = await AddRoomAsync();
         var startAt = new DateTime(2026, 3, 2, 23, 15, 30, DateTimeKind.Utc).AddTicks(9876543);
         var endAt = startAt.AddMinutes(45);
         var booking = new Booking
@@ -126,7 +121,7 @@ public sealed class BookingDbContextTests : IDisposable
         }
 
         await using var reader = CreateContext();
-        var stored = await reader.Bookings.SingleAsync();
+        var stored = await reader.Bookings.SingleAsync(entity => entity.Id == booking.Id);
 
         Assert.Equal(DateTimeKind.Utc, stored.StartAt.Kind);
         Assert.Equal(DateTimeKind.Utc, stored.EndAt.Kind);
@@ -141,7 +136,7 @@ public sealed class BookingDbContextTests : IDisposable
     [Fact]
     public async Task Local_kind_is_normalised_to_utc_before_storage()
     {
-        var room = await AddRoomAsync("Room A");
+        var room = await AddRoomAsync();
         var localStart = new DateTime(2026, 3, 2, 10, 0, 0, DateTimeKind.Local);
         var localEnd = new DateTime(2026, 3, 2, 11, 0, 0, DateTimeKind.Local);
         var booking = new Booking
@@ -159,7 +154,7 @@ public sealed class BookingDbContextTests : IDisposable
         }
 
         await using var reader = CreateContext();
-        var stored = await reader.Bookings.SingleAsync();
+        var stored = await reader.Bookings.SingleAsync(entity => entity.Id == booking.Id);
 
         Assert.Equal(DateTimeKind.Utc, stored.StartAt.Kind);
         Assert.Equal(localStart.ToUniversalTime(), stored.StartAt);
@@ -172,7 +167,7 @@ public sealed class BookingDbContextTests : IDisposable
     [Fact]
     public async Task Cancelled_at_round_trips_as_utc_and_stays_nullable()
     {
-        var room = await AddRoomAsync("Room A");
+        var room = await AddRoomAsync();
         var cancelledAt = new DateTime(2026, 3, 2, 12, 5, 0, DateTimeKind.Utc);
         int cancellationId;
 
@@ -200,8 +195,10 @@ public sealed class BookingDbContextTests : IDisposable
         }
 
         await using var reader = CreateContext();
-        var cancelled = await reader.Bookings.SingleAsync(booking => booking.BookerName == "Cancelled");
-        var active = await reader.Bookings.SingleAsync(booking => booking.BookerName == "Active");
+        var cancelled = await reader.Bookings.SingleAsync(
+            entity => entity.RoomId == room.Id && entity.CancelledAt != null);
+        var active = await reader.Bookings.SingleAsync(
+            entity => entity.RoomId == room.Id && entity.CancelledAt == null);
 
         Assert.NotNull(cancelled.CancelledAt);
         Assert.Equal(DateTimeKind.Utc, cancelled.CancelledAt.Value.Kind);
@@ -216,9 +213,10 @@ public sealed class BookingDbContextTests : IDisposable
     public async Task Booking_referencing_an_unknown_room_is_rejected()
     {
         await using var context = CreateContext();
+        var unknownRoomId = await context.Rooms.MaxAsync(room => room.Id) + 1;
         context.Bookings.Add(new Booking
         {
-            RoomId = 404,
+            RoomId = unknownRoomId,
             BookerName = "Nobody",
             StartAt = new DateTime(2026, 3, 2, 9, 0, 0, DateTimeKind.Utc),
             EndAt = new DateTime(2026, 3, 2, 10, 0, 0, DateTimeKind.Utc),
@@ -232,7 +230,7 @@ public sealed class BookingDbContextTests : IDisposable
     [Fact]
     public async Task Deleting_a_room_that_has_bookings_is_not_permitted()
     {
-        var room = await AddRoomAsync("Room A");
+        var room = await AddRoomAsync();
         await AddBookingAsync(room.Id);
 
         await using var context = CreateContext();
@@ -242,14 +240,14 @@ public sealed class BookingDbContextTests : IDisposable
         Assert.Contains("FOREIGN KEY", ConstraintError(error).Message, StringComparison.OrdinalIgnoreCase);
 
         await using var reader = CreateContext();
-        Assert.Equal(1, await reader.Rooms.CountAsync());
-        Assert.Equal(1, await reader.Bookings.CountAsync());
+        Assert.True(await reader.Rooms.AnyAsync(entity => entity.Id == room.Id));
+        Assert.Equal(1, await reader.Bookings.CountAsync(entity => entity.RoomId == room.Id));
     }
 
     [Fact]
     public async Task Deleting_a_room_without_bookings_is_permitted()
     {
-        var room = await AddRoomAsync("Room A");
+        var room = await AddRoomAsync();
 
         await using (var context = CreateContext())
         {
@@ -258,27 +256,24 @@ public sealed class BookingDbContextTests : IDisposable
         }
 
         await using var reader = CreateContext();
-        Assert.Equal(0, await reader.Rooms.CountAsync());
+        Assert.False(await reader.Rooms.AnyAsync(entity => entity.Id == room.Id));
     }
 
-    [Fact]
-    public void Foreign_key_enforcement_is_on_for_the_connection()
+    /// <summary>A room name no other test in this class can collide with, since they share one database.</summary>
+    private static string NextRoomName()
     {
-        using var command = _connection.CreateCommand();
-        command.CommandText = "PRAGMA foreign_keys;";
-
-        Assert.Equal(1L, Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture));
+        return $"Room {Interlocked.Increment(ref _roomSequence)}";
     }
 
     private BookingDbContext CreateContext()
     {
-        return new BookingDbContext(_options);
+        return _database.CreateDbContext();
     }
 
-    private async Task<Room> AddRoomAsync(string name)
+    private async Task<Room> AddRoomAsync()
     {
         await using var context = CreateContext();
-        var room = new Room { Name = name };
+        var room = new Room { Name = NextRoomName() };
         context.Rooms.Add(room);
         await context.SaveChangesAsync();
 
@@ -305,6 +300,8 @@ public sealed class BookingDbContextTests : IDisposable
         BookingDbContext context,
         int bookingId)
     {
+        // EF opens and closes the connection around its own queries; the raw read needs it open first.
+        await context.Database.OpenConnectionAsync();
         await using var command = context.Database.GetDbConnection().CreateCommand();
         command.CommandText = "SELECT StartAt, EndAt, CancelledAt FROM Bookings WHERE Id = $id;";
         command.Parameters.Add(new SqliteParameter("$id", bookingId));

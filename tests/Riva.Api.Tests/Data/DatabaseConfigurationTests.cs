@@ -1,49 +1,31 @@
 using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Riva.Api.Data;
 using Xunit;
 
 namespace Riva.Api.Tests.Data;
 
+/// <summary>
+/// Covers how the connection string is resolved. The value the shipped configuration points at is asserted
+/// against the deployed <c>appsettings.json</c> rather than a running host: every host a test builds must
+/// override the connection string, otherwise it would create and migrate the development database.
+/// <see cref="RivaApiFixtureTests" /> covers that override reaching the application's <c>DbContext</c>.
+/// </summary>
 public sealed class DatabaseConfigurationTests
 {
     [Fact]
-    public async Task Default_configuration_comes_from_appsettings_and_points_at_the_gitignored_file()
+    public void Shipped_configuration_points_at_the_gitignored_database_file()
     {
-        await using var factory = new TestApplicationFactory();
-        using var scope = factory.Services.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
-        var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var configuration = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"))
+            .Build();
 
-        // The shipped appsettings.json configures the value; the code fallback is only for a missing key.
+        var connectionString = configuration.GetConnectionString(DatabaseConfiguration.ConnectionStringName);
+
+        Assert.Equal(DatabaseConfiguration.DefaultConnectionString, connectionString);
         Assert.Equal(
-            DatabaseConfiguration.DefaultConnectionString,
-            configuration.GetConnectionString(DatabaseConfiguration.ConnectionStringName));
-
-        var connectionString = Assert.IsType<string>(context.Database.GetConnectionString());
-        var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
-
-        Assert.Equal("riva.db", dataSource);
-    }
-
-    [Fact]
-    public async Task Connection_string_override_from_configuration_is_used()
-    {
-        const string overrideConnectionString = "Data Source=/tmp/riva-override.db";
-
-        await using var factory = new TestApplicationFactory()
-            .WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    [$"ConnectionStrings:{DatabaseConfiguration.ConnectionStringName}"] = overrideConnectionString,
-                })));
-
-        using var scope = factory.Services.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
-
-        Assert.Equal(overrideConnectionString, context.Database.GetConnectionString());
+            "riva.db",
+            new SqliteConnectionStringBuilder(connectionString).DataSource);
     }
 
     [Fact]
@@ -83,28 +65,5 @@ public sealed class DatabaseConfigurationTests
             .Build();
 
         Assert.Equal(configured, DatabaseConfiguration.ResolveConnectionString(configuration));
-    }
-
-    [Fact]
-    public void Startup_migrations_are_enabled_when_configuration_says_nothing()
-    {
-        var configuration = new ConfigurationBuilder().Build();
-
-        Assert.True(DatabaseConfiguration.ApplyMigrationsOnStartup(configuration));
-    }
-
-    [Theory]
-    [InlineData("true", true)]
-    [InlineData("false", false)]
-    public void Startup_migrations_follow_configuration(string configured, bool expected)
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [DatabaseConfiguration.ApplyMigrationsOnStartupKey] = configured,
-            })
-            .Build();
-
-        Assert.Equal(expected, DatabaseConfiguration.ApplyMigrationsOnStartup(configuration));
     }
 }

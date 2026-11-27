@@ -66,9 +66,7 @@ simplest way to guarantee the schema and sample data exist with no manual steps,
 application instance. EF Core does acquire a migration lock, yet a second instance starting at the same
 moment (or a rolling deploy) can still fail at boot rather than wait, and a failed migration takes the app
 down. A multi-instance deployment would run migrations as a separate step (`dotnet ef database update`, or
-a migration bundle) or serialise them explicitly. Setting `Database:ApplyMigrationsOnStartup` to `false` in
-`appsettings.json` skips the startup step — the test suite's default host does exactly that, so `dotnet test`
-never touches the development database.
+a migration bundle) or serialise them explicitly.
 
 ## Test
 
@@ -77,6 +75,11 @@ dotnet test                                # xUnit + WebApplicationFactory
 cd web && npm test                         # Vitest + Vue Test Utils
 cd web && npm run typecheck                # vue-tsc
 ```
+
+Every integration test class hosts the application against its own throwaway SQLite file under the system
+temp directory, migrated by the same startup path production uses, and the fixture deletes the file and its
+`-wal`/`-shm` sidecars when the class finishes. `dotnet test` therefore never creates or touches the
+development database.
 
 ## Layout
 

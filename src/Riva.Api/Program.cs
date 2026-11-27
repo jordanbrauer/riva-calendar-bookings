@@ -12,11 +12,9 @@ var app = builder.Build();
 
 // Migrations are the schema source of truth, so startup applies them (and the room seed data they
 // carry): a fresh checkout runs against an empty database with no manual step. Applying migrations
-// while starting is a deliberate single-instance tradeoff — two instances could race — and
-// Database:ApplyMigrationsOnStartup exists so a test host can opt out of touching a database file.
-if (DatabaseConfiguration.ApplyMigrationsOnStartup(app.Configuration))
+// while starting is a deliberate single-instance tradeoff — two instances could race.
+using (var scope = app.Services.CreateScope())
 {
-    using var scope = app.Services.CreateScope();
     var database = scope.ServiceProvider.GetRequiredService<BookingDbContext>().Database;
 
     var pendingMigrationCount = database.GetPendingMigrations().Count();

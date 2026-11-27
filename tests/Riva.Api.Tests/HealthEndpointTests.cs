@@ -3,13 +3,13 @@ using Xunit;
 
 namespace Riva.Api.Tests;
 
-public sealed class HealthEndpointTests : IClassFixture<TestApplicationFactory>
+public sealed class HealthEndpointTests : IClassFixture<RivaApiFixture>
 {
     private readonly HttpClient _client;
 
-    public HealthEndpointTests(TestApplicationFactory factory)
+    public HealthEndpointTests(RivaApiFixture database)
     {
-        _client = factory.CreateClient();
+        _client = database.CreateClient();
     }
 
     [Fact]
