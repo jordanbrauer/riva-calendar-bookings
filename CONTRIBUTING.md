@@ -3,63 +3,50 @@
 ## Prerequisites
 
 - .NET SDK 10 — `global.json` pins `10.0.100` with `rollForward: latestFeature`, so any 10.0.x SDK works.
-  Confirm both the SDK and the ASP.NET Core runtime:
-
-  ```bash
-  dotnet --list-sdks
-  dotnet --list-runtimes | grep AspNetCore
-  ```
-
+  Confirm the SDK and the ASP.NET Core runtime with `dotnet --list-sdks` and
+  `dotnet --list-runtimes | grep AspNetCore`.
 - Node 20+ and npm.
+- Make — ships with the Xcode Command Line Tools on macOS and is preinstalled on the CI runner.
 
-## Getting started
-
-```bash
-cd web && npm install && cd ..
-dotnet tool restore          # local dotnet-ef, pinned in dotnet-tools.json
-```
-
-If `dotnet` is not on your `PATH` (the script installer puts it in `~/.dotnet`):
+`make` adds `~/.dotnet` to `PATH` itself, so the SDK does not need to be exported for the commands below. If
+you run the underlying tools directly, prefix them:
 
 ```bash
 export DOTNET_ROOT="$HOME/.dotnet"
 export PATH="$DOTNET_ROOT:$DOTNET_ROOT/tools:$PATH"
 ```
 
+## Getting started
+
+```bash
+make setup      # npm ci + dotnet tool restore
+```
+
 ## Running
 
 ```bash
-# production-ish: build the SPA, then serve it from ASP.NET on http://localhost:5080
-cd web && npm run build && cd ..
-dotnet run --project src/Riva.Api
-
-# development: two terminals, HMR on http://localhost:5173 (proxies /api to :5080)
-dotnet run --project src/Riva.Api
-cd web && npm run dev
+make run        # build the SPA, then serve it from ASP.NET on http://localhost:5080
+make dev        # API on :5080 plus Vite with HMR on http://localhost:5173 (proxies /api)
 ```
 
 ## Tests
 
 ```bash
-dotnet build Riva.slnx       # must stay warning-free (TreatWarningsAsErrors)
-dotnet test Riva.slnx        # xUnit integration tests
-cd web && npm run typecheck && npm test
+make test       # backend suite, then the frontend type check and suite
+make check      # everything CI runs: build, both format gates, all tests, SPA build
 ```
 
-Please add or update tests with any behaviour change, and run the full set above before opening a PR.
-Backend tests exercise the real HTTP pipeline through `WebApplicationFactory<Program>`; frontend tests mount
-SFCs with `@vue/test-utils` and stub `fetch`.
+Please add or update tests with any behaviour change, and run `make check` before opening a PR. Backend tests
+exercise the real HTTP pipeline through `WebApplicationFactory<Program>`, each class against its own migrated
+temp-file SQLite database; frontend tests mount SFCs with `@vue/test-utils` and stub `fetch`.
 
 ## Formatting and linting
 
 Formatting is not left to editor defaults: one formatter per stack, both configured at the repository root.
 
 ```bash
-dotnet format Riva.slnx                                    # C#, via .editorconfig
-cd web && npm run format                                   # Vue/TS/CSS/JSON, via biome.json
-
-dotnet format Riva.slnx --verify-no-changes --no-restore   # gates
-cd web && npm run format:check
+make format         # C# via .editorconfig, Vue/TS/CSS/JSON via biome.json
+make format-check   # the gates: writes nothing, fails on drift
 ```
 
 - **C#: `dotnet format`** reads `.editorconfig`, which holds the whitespace rules, the style rules, and the
@@ -78,7 +65,7 @@ excluded on purpose: those are static assets (the favicon), not source to reform
 semicolons, trailing commas, 100 columns — so the first pass reformatted only what was actually
 inconsistent instead of every line. `biome.json` itself is strict JSON (Biome only accepts comments in a
 `biome.jsonc`), so the rationale for each choice lives here rather than inline.
-- `npm run format:check` is `biome ci .`: it writes nothing and fails on formatting, import-order, and
+- `make format-check` runs `biome ci .`: it writes nothing and fails on formatting, import-order, and
 Tailwind class-order findings, plus lint **errors**. Lint **warnings** are reported without failing, because
 Biome's `recommended` preset emits warnings — do not assume a green gate means every lint hint is gone.
 
@@ -96,12 +83,16 @@ Biome's `recommended` preset emits warnings — do not assume a green gate means
   (`@import "tailwindcss";`) and compiled by the `@tailwindcss/vite` plugin. Please do not add `<style>`
   blocks, extra stylesheets, or custom design tokens; if a value is missing, extend the theme in the entry
   stylesheet with `@theme` rather than inventing a parallel system. Write complete class names — Tailwind
-  only generates utilities it can find as literal strings in the source.
+  only generates utilities it can find as literal strings in the source. The document declares
+  `color-scheme: light dark` and paints the page background in that entry stylesheet, so light and dark
+  preferences both work without a toggle.
 - **Icons: Heroicons, imported individually** (e.g. `import { PlusIcon } from '@heroicons/vue/24/outline'`),
   sized and coloured with utilities such as `size-5` and `text-slate-500`. Don't import whole sets, and mark
   decorative icons `aria-hidden="true"` while giving icon-only buttons an `sr-only` label.
 
 ## Adding dependencies
+
+These are the few commands the Makefile does not wrap, so they need the `PATH` prefix above:
 
 ```bash
 dotnet add src/Riva.Api package <Id> --version <x.y.z>   # match the net10.0 runtime line
