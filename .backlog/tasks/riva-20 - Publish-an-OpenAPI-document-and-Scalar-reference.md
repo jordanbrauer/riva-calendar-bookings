@@ -1,9 +1,11 @@
 ---
 id: RIVA-20
 title: Publish an OpenAPI document and Scalar reference
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@pi'
 created_date: '2026-11-27T00:55:00Z'
+updated_date: '2026-11-27T04:24:00Z'
 labels:
   - backend
   - tooling
@@ -24,10 +26,58 @@ The API contract currently lives only in controller code and the README prose, s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The app MUST serve a generated OpenAPI document at /openapi/v1.json, produced from the controllers rather than written by hand.
-- [ ] #2 The document MUST include every endpoint with its query and path parameters, request body schema, and response schemas.
-- [ ] #3 ProblemDetails and ValidationProblemDetails responses MUST be declared so the 400, 404 and 409 shapes appear in the document.
-- [ ] #4 A browsable reference MUST be served at /scalar/v1 from a self-hosted package with no CDN dependency.
-- [ ] #5 The solution MUST still build with zero warnings, including the XML documentation and CS1591 interaction.
-- [ ] #6 Both URLs MUST work when the app is started with the documented run command.
+- [x] #1 The app MUST serve a generated OpenAPI document at /openapi/v1.json, produced from the controllers rather than written by hand.
+- [x] #2 The document MUST include every endpoint with its query and path parameters, request body schema, and response schemas.
+- [x] #3 ProblemDetails and ValidationProblemDetails responses MUST be declared so the 400, 404 and 409 shapes appear in the document.
+- [x] #4 A browsable reference MUST be served at /scalar/v1 from a self-hosted package with no CDN dependency.
+- [x] #5 The solution MUST still build with zero warnings, including the XML documentation and CS1591 interaction.
+- [x] #6 Both URLs MUST work when the app is started with the documented run command.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reference Microsoft.AspNetCore.OpenApi 10.0.15 and Scalar.AspNetCore 3.3.0; register AddOpenApi() and mount MapOpenApi() at /openapi/v1.json plus MapScalarApiReference() at /scalar/v1 in Program.cs (AC 1, 4, 6).
+2. Declare the response contract on every API action with [ProducesResponseType] (200/201/204 success plus 400 ValidationProblemDetails and 404/409/503 ProblemDetails), and document the required date query parameter and id path parameter, so the generated document carries parameters, bodies and schemas (AC 2, 3).
+3. Turn on GenerateDocumentationFile with NoWarn CS1591 so the existing XML summaries reach the document and the build stays warning-free; state in the create-booking summary the cross-field rules OpenAPI cannot express (end after start, one UTC day) (AC 5).
+4. Add tests/Riva.Api.Tests/OpenApiDocumentTests.cs: /openapi/v1.json is served and generated (paths, query/path parameters, request body schema, success and problem response schemas) and /scalar/v1 is a self-hosted HTML page with no CDN reference (AC 1-4).
+5. Verify: dotnet build (0 warnings), dotnet test, npm typecheck/test/build, dotnet format --verify-no-changes, npm run format:check, then a live dotnet run on port 5080 and curl both URLs (AC 5, 6).
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Built:
+- Referenced Microsoft.AspNetCore.OpenApi 10.0.15 and Scalar.AspNetCore 3.3.0; Program.cs registers AddOpenApi() and maps MapOpenApi() (/openapi/v1.json) plus MapScalarApiReference() (/scalar/v1).
+- Declared the response contract on every API action: 200/201/204 success shapes (BookingResponse, RoomResponse, HealthResponse, arrays of them), 400 ValidationProblemDetails and 404/409/503 ProblemDetails, all with the application/problem+json media type the endpoints actually write.
+- Typed the health endpoint as ActionResult<HealthResponse> (new contract record) so its 200 has a schema; the wire body is unchanged ({"status":"ok"}).
+- Enabled GenerateDocumentationFile with NoWarn CS1591 so the existing XML summaries/params reach the document; the cross-field rules OpenAPI cannot express (end after start, one UTC day, offset-carrying instants) are stated in the create-booking action summary.
+- Added tests/Riva.Api.Tests/OpenApiDocumentTests.cs: 5 integration tests over the live pipeline (generated paths/schemas, query+path parameters, request body, success schemas, problem schemas, self-hosted Scalar page and bundle).
+
+Decisions:
+- The document and reference are mapped unconditionally (no environment gate): the API has no authentication, so describing it reveals nothing, and AC 6 wants both URLs under the documented run command. Noted in Program.cs that an authenticated product would gate them.
+- Error responses are declared with the problem+json content type only, so the document does not claim a problem body is written as text/plain; runtime behaviour is unchanged (all 147 pre-existing tests still pass).
+- The date query parameter is documented as required in its description rather than with OpenAPI required=true, because marking it required in code (e.g. [BindRequired]) would bypass the endpoint's own 400 body and change behaviour.
+- The 409/404/503 bodies carry code/booking extension members that ProblemDetails does not model; those members are described in the action summary rather than with a documentation-only DTO.
+
+Verification evidence:
+- AC1: GET /openapi/v1.json -> 200 application/json, openapi 3.1.1, generated by AddOpenApi()/MapOpenApi() from the MVC controllers (no OpenAPI file in the tree); OpenApiDocumentTests asserts the exact controller-derived path set and that schema property names match the contract records.
+- AC2: live document lists /api/bookings (get, post), /api/bookings/{id} (delete), /api/health, /api/rooms with the date query parameter (type string, description names yyyy-MM-dd), the required integer id path parameter, the CreateBookingRequest request body and 200/201/204 success schemas (BookingResponse, RoomResponse, HealthResponse, arrays, no content on 204).
+- AC3: 400 declared as ValidationProblemDetails on both read and create; 404/409/503 declared as ProblemDetails on create and cancel; components.schemas holds both problem schemas; problem responses declare application/problem+json only, which matches what the endpoints write.
+- AC4: GET /scalar/v1 -> 200 text/html from Scalar.AspNetCore 3.3.0; page loads scalar.js and scalar.aspnetcore.js as relative same-origin URLs served by the app, no CDN URL anywhere in the page, and the bundle resolves openapi/v1.json against the app origin.
+- AC5: dotnet build Riva.slnx -> 0 warnings / 0 errors with GenerateDocumentationFile on and CS1591 suppressed; dotnet format --verify-no-changes exits 0.
+- AC6: dotnet run --project src/Riva.Api (port 5080) served /openapi/v1.json (200), /scalar/v1 (200), /api/health (200) and / (200); also verified /scalar/scalar.js 200.
+- Gates: dotnet test Riva.slnx -> 152 passed / 0 failed (147 pre-existing + 5 new OpenAPI tests; health test now asserts the exact body); npm typecheck, npm test (2 passed), npm run format:check and npm run build all pass.
+- Review: fresh general-purpose subagent reviewed the diff against the six ACs, ran every gate and the live app itself, and returned 6/6 PASS with 0 blocking findings. Its non-blocking notes (MVC documents text/plain for success responses; the date parameter has no OpenAPI required flag; success problem bodies carry code/booking extensions that ProblemDetails does not model) are recorded here as known limitations rather than fixed, because closing each would need a document transformer or binding change beyond this ticket.
+- Also added the missing body assertion to HealthEndpointTests so the health retype is proven wire-identical.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added a controller-generated OpenAPI document at /openapi/v1.json (Microsoft.AspNetCore.OpenApi 10.0.15) and a self-hosted Scalar reference at /scalar/v1 (Scalar.AspNetCore 3.3.0). Every API action now declares its response contract with [ProducesResponseType]: 200/201/204 success schemas for BookingResponse, RoomResponse and HealthResponse, 400 ValidationProblemDetails, and 404/409/503 ProblemDetails with the application/problem+json media type. The health endpoint returns a typed HealthResponse record so its 200 has a schema while the wire body stays {"status":"ok"}, and XML documentation generation is enabled (CS1591 suppressed for the WebApplicationFactory hook) so the existing summaries, parameter docs and the cross-field rules OpenAPI cannot express reach the document. Five new integration tests in OpenApiDocumentTests.cs fetch the document and the Scalar page over the real pipeline and assert paths, parameters, request body, success and problem schemas, and same-origin assets; HealthEndpointTests now asserts the exact body.
+
+Verification: dotnet build 0 warnings; dotnet test 152 passed; dotnet format --verify-no-changes clean; web typecheck/test/format:check/build pass; live app on port 5080 served both URLs plus / and /api/health. Independent subagent review: 6/6 ACs PASS, 0 blocking findings.
+
+Known limitations recorded on the task: MVC also documents text/plain for success responses, the date query parameter is described as required in prose because marking it required in code would change the 400 path, and the problem bodies' code/booking extension members are described in text rather than modelled by a documentation-only DTO.
+<!-- SECTION:FINAL_SUMMARY:END -->

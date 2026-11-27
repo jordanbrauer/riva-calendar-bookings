@@ -55,6 +55,9 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
     /// <summary>Seconds a client is asked to wait before retrying a <see cref="DatabaseBusyErrorCode" />.</summary>
     private const string DatabaseBusyRetryAfterSeconds = "1";
 
+    /// <summary>The media type every problem response is written with (RFC 7807).</summary>
+    private const string ProblemContentType = "application/problem+json";
+
     /// <summary>SQLite's <c>SQLITE_BUSY</c>: the database is locked by another connection.</summary>
     private const int SqliteBusyResultCode = 5;
 
@@ -64,7 +67,20 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
     /// <summary>The <see cref="ProblemDetails" /> extension member carrying the blocking booking.</summary>
     private const string BlockingBookingExtensionName = "booking";
 
+    /// <summary>
+    /// Lists the active bookings that start on one UTC calendar date. The day is read from the required
+    /// <c>date</c> query parameter as <c>yyyy-MM-dd</c> and nothing else, so the value cannot be read under
+    /// the request's culture; a missing or unusable value answers 400 with the framework's validation
+    /// problem body and never degrades into an unfiltered list. Cancelled bookings are omitted, and the
+    /// order is room then start, so the schedule does not reshuffle between requests.
+    /// </summary>
+    /// <param name="date">The UTC calendar date to list, in <c>yyyy-MM-dd</c> format. Required.</param>
+    /// <param name="cancellationToken">Aborts the database read when the request is aborted.</param>
     [HttpGet]
+    [ProducesResponseType<IReadOnlyList<BookingResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(
+        StatusCodes.Status400BadRequest,
+        ProblemContentType)]
     public async Task<ActionResult<IReadOnlyList<BookingResponse>>> GetDay(
         [FromQuery(Name = DateParameterName)] string? date,
         CancellationToken cancellationToken)
@@ -104,7 +120,24 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
         return Ok(bookings);
     }
 
+    /// <summary>
+    /// Creates one booking and answers 201 with the stored row. The body is validated before anything is
+    /// written, and every violation is answered together in one RFC 7807 body whose <c>code</c> extension is
+    /// <c>validation_failed</c>. OpenAPI cannot express the cross-field rules, so they are stated here: the
+    /// instants must be ISO-8601 with an explicit UTC offset, <c>endAt</c> must be later than <c>startAt</c>,
+    /// and both must fall on the same UTC calendar day. A room the database does not hold answers 404
+    /// (<c>room_not_found</c>); an interval that overlaps an active booking answers 409
+    /// (<c>booking_conflict</c>) with a <c>booking</c> extension naming the row that holds the time; and a
+    /// write lock that could not be outwaited answers 503 (<c>database_busy</c>) with <c>Retry-After</c>.
+    /// </summary>
     [HttpPost]
+    [ProducesResponseType<BookingResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ValidationProblemDetails>(
+        StatusCodes.Status400BadRequest,
+        ProblemContentType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, ProblemContentType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, ProblemContentType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable, ProblemContentType)]
     public async Task<ActionResult<BookingResponse>> Create(
         [FromBody] CreateBookingRequest request,
         CancellationToken cancellationToken)
@@ -212,7 +245,13 @@ public sealed class BookingsController(BookingDbContext context) : ControllerBas
     /// — so a booking that is already cancelled answers 409 instead of reporting a success that released
     /// nothing, and an identity the database does not hold answers 404. Neither refusal changes a row.
     /// </summary>
+    /// <param name="id">The identity of the booking to cancel.</param>
+    /// <param name="cancellationToken">Aborts the database work when the request is aborted.</param>
     [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, ProblemContentType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, ProblemContentType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable, ProblemContentType)]
     public async Task<IActionResult> Cancel(int id, CancellationToken cancellationToken)
     {
         var cancelledAt = DateTime.UtcNow;

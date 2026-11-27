@@ -13,7 +13,10 @@ namespace Riva.Api.Controllers;
 [Route("api/rooms")]
 public sealed class RoomsController(BookingDbContext context) : ControllerBase
 {
+    /// <summary>Lists every bookable room in identity order, with the identity a booking refers to.</summary>
+    /// <param name="cancellationToken">Aborts the database read when the request is aborted.</param>
     [HttpGet]
+    [ProducesResponseType<IReadOnlyList<RoomResponse>>(StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<RoomResponse>>> GetRooms(CancellationToken cancellationToken)
     {
         var rooms = await context

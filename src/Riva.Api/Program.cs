@@ -1,10 +1,16 @@
 using Microsoft.EntityFrameworkCore;
 using Riva.Api.Data;
+using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // AddControllersWithViews also registers API controllers.
 builder.Services.AddControllersWithViews();
+
+// The OpenAPI document is generated from the controllers at request time, so it describes the code that
+// actually runs instead of a hand-written copy that drifts. No separate API explorer is needed: MVC
+// controllers are the only source, and Microsoft.AspNetCore.OpenApi resolves their attributes and DTOs.
+builder.Services.AddOpenApi();
 
 // Every connection waits for SQLite's single writer instead of failing the statement that found the
 // database locked. The value is per connection, so it is applied by an interceptor on open. journal_mode
@@ -33,6 +39,12 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.UseStaticFiles();
+
+// Both the document and the reference are public on purpose: the API this assessment exposes has no
+// authentication, so describing it reveals nothing a caller could not read from the endpoints themselves.
+// A product with authenticated endpoints would map these inside an environment or authorization check.
+app.MapOpenApi();
+app.MapScalarApiReference();
 
 app.MapControllers();
 app.MapControllerRoute(
