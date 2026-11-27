@@ -4,7 +4,7 @@ title: Give integration tests an isolated migrated database
 status: To Do
 assignee: []
 created_date: '2026-11-26T23:44:00Z'
-updated_date: '2026-11-27T01:26:00Z'
+updated_date: '2026-11-27T01:48:00Z'
 labels:
   - tests
   - backend
@@ -29,3 +29,9 @@ Concurrency and constraint behaviour is invisible with an in-memory provider, an
 - [ ] #5 The fixture MUST verify its connection runs with journal_mode=wal and foreign keys enabled.
 - [ ] #6 No test MUST depend on execution order or on data written by another test.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Gap identified after RIVA-1: Microsoft.Data.Sqlite opens every connection with journal_mode=delete and busy_timeout=0; only foreign_keys defaults to ON. Nothing currently sets WAL for the application, so this fixture must set journal_mode=WAL (and a busy timeout) on its own connections and assert them, and the application's connection needs the same setting before RIVA-8 can rely on it.
+<!-- SECTION:NOTES:END -->

@@ -4,7 +4,7 @@ title: Enforce the overlap rule under concurrent requests
 status: To Do
 assignee: []
 created_date: '2026-11-26T23:44:00Z'
-updated_date: '2026-11-27T01:26:00Z'
+updated_date: '2026-11-27T01:48:00Z'
 labels:
   - backend
   - tests
@@ -29,3 +29,9 @@ Two requests arriving together must not both survive a check-then-insert race; t
 - [ ] #4 The losing request MUST receive a conflict response, whichever order the two requests are processed in.
 - [ ] #5 An integration test MUST issue both requests in parallel over HTTP and assert the status codes and the persisted row count.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Precondition verified after RIVA-1: a bare Data Source connection runs with journal_mode=delete and busy_timeout=0 (foreign_keys is ON by default). BEGIN IMMEDIATE only serialises as intended under WAL with a busy wait, so this ticket must add a connection interceptor or equivalent for journal_mode=WAL and busy_timeout, or document why the mechanism holds without it. Verified with a scratch Microsoft.Data.Sqlite 10.0.15 connection.
+<!-- SECTION:NOTES:END -->
