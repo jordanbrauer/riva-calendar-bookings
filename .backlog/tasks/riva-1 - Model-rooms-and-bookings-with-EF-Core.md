@@ -4,6 +4,7 @@ title: Model rooms and bookings with EF Core
 status: To Do
 assignee: []
 created_date: '2026-11-26T23:44:00Z'
+updated_date: '2026-11-27T01:26:00Z'
 labels:
   - database
   - backend
@@ -15,7 +16,7 @@ ordinal: 1000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Nothing durable exists yet: the API only exposes /api/health and appsettings has no connection string, so every later endpoint and test blocks on a persisted schema. The shape chosen here fixes how time, cancellation, and room relationships are represented for the rest of the project.
+Nothing durable exists yet: the API only exposes /api/health and appsettings has no connection string, so every later endpoint and test blocks on a persisted schema. The shape chosen here fixes how time, cancellation, and room relationships are represented for the rest of the project. Instants are stored as DateTime in the provider's TEXT format with a value converter that stamps DateTimeKind.Utc on materialisation, because SQLite returns Kind Unspecified and offset-bearing values are not lexically comparable across differing offsets.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

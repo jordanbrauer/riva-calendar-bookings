@@ -4,6 +4,7 @@ title: Add the frontend interaction test
 status: To Do
 assignee: []
 created_date: '2026-11-26T23:44:00Z'
+updated_date: '2026-11-27T00:55:00Z'
 labels:
   - frontend
   - tests
@@ -22,9 +23,10 @@ The assessment requires one frontend interaction test, and stubbing fetch keeps 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The test MUST mount the application with a stubbed fetch and MUST NOT require a running backend.
-- [ ] #2 It MUST assert that a 409 response renders the conflict message and adds no booking row.
-- [ ] #3 It SHOULD assert that a successful cancel removes the row and issues a DELETE for that booking's identity.
-- [ ] #4 Assertions MUST target user-visible text and rendered rows rather than internal component state.
-- [ ] #5 The test MUST run as part of the standard frontend test command.
+- [ ] #1 The tests MUST mount the application with a stubbed fetch and MUST NOT require a running backend.
+- [ ] #2 A 409 response MUST render the conflict message and MUST NOT add a booking row.
+- [ ] #3 A 400 response MUST render the field-level error for the offending field.
+- [ ] #4 A successful cancel MUST remove the row and MUST issue a DELETE for that booking's identity.
+- [ ] #5 Assertions MUST target user-visible text and rendered rows rather than internal component state.
+- [ ] #6 The tests MUST run as part of the standard frontend test command.
 <!-- AC:END -->
